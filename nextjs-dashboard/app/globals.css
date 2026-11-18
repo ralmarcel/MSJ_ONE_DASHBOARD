@@ -188,7 +188,13 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .upload-progress-label strong { color: #15803D; }
 .upload-progress-track { height: 10px; margin-top: 10px; overflow: hidden; border-radius: 999px; background: #DCFCE7; }
 .upload-progress-bar { height: 100%; border-radius: inherit; background: #16A34A; transition: width 0.35s ease; }
+.upload-progress-bar-indeterminate { width: 35%; animation: upload-progress-indeterminate 1.4s ease-in-out infinite; }
 .upload-progress-hint { margin-top: 8px; color: #15803D; font-size: 12px; }
+
+@keyframes upload-progress-indeterminate {
+  from { transform: translateX(-120%); }
+  to { transform: translateX(300%); }
+}
 
 @keyframes toast-in {
   from { opacity: 0; transform: translateY(12px); }
@@ -602,6 +608,7 @@ tr:last-child td { border-bottom: none; }
   display: none; font-weight: 500; font-size: 13px; border: 1px solid transparent;
 }
 .alert.success { background: var(--success-bg); color: var(--success); display: block; border-color: #BBF7D0; }
+.alert.warning { background: var(--warning-bg); color: var(--warning); display: block; border-color: #FDE68A; }
 .alert.error { background: var(--danger-bg); color: var(--danger); display: block; border-color: #FECACA; }
 .alert.info { background: var(--info-bg); color: var(--info); display: block; border-color: #BFDBFE; }
 
@@ -662,8 +669,11 @@ tr:last-child td { border-bottom: none; }
 .niguri-spreadsheet td.section-label, .niguri-spreadsheet td.group-title, .niguri-spreadsheet td.month-title, .niguri-spreadsheet td.year-title { background: #1F4E78; color: #FFF; font-weight: 700; }
 .niguri-spreadsheet td.section-label { text-align: left; }
 .niguri-spreadsheet td.group-title, .niguri-spreadsheet td.month-title, .niguri-spreadsheet td.year-title { text-align: center; }
-.niguri-h1-sheet td { min-width: 48px; }
-.niguri-h1-sheet td.row-label { min-width: 190px; }
+.niguri-h1-sheet { width: max-content; min-width: 0; font-size: 8px; }
+.niguri-h1-sheet col { width: 15px; }
+.niguri-h1-sheet td:not(.row-label) { min-width: 15px; height: 20px; padding: 2px 1px; overflow-wrap: anywhere; }
+.niguri-h1-sheet td.row-label { width: 170px; min-width: 170px; background: #FFF; }
+.niguri-h1-sheet td.black-cell { background: #000; color: #FFF; }
 .niguri-h3-sheet td { min-width: 42px; }
 .niguri-h3-sheet td.row-label { min-width: 220px; }
 .niguri-h3-sheet tr:nth-child(n + 4) td:not(.row-label) { color: #404040; }

@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { CrmShell, useCrmToast } from '@/component/layout/crm-shell';
+import { DataLoadError } from '@/component/layout/data-load-error';
 import { downloadCsvFile, getToday } from '@/lib/crm-data';
 import { getClientErrorMessage, safeFetchJson } from '@/lib/client-safe';
 import type { UploadHistoryRecord, IntegratedRecord } from '@/lib/definitions';
@@ -21,6 +22,17 @@ type IntegrationSummary = {
   incompleteCustomers: number;
 };
 
+type UploadResponse = {
+  ok?: boolean;
+  message?: string;
+  totalRows?: number;
+  preview?: unknown[];
+  importedRows?: number;
+  updatedSales?: number;
+  warnings?: number;
+  duplicateRows?: number;
+};
+
 const uploadTypeOptions: UploadTypeOption[] = [
   { value: 'H1', label: 'H1 - Penjualan', buttonLabel: 'Upload', buttonTone: 'primary' },
   { value: 'H2', label: 'H2 - Hasil FU (Service)', buttonLabel: 'Upload FU (H2)', buttonTone: 'navy' },
@@ -32,6 +44,44 @@ const uploadTypeOptions: UploadTypeOption[] = [
 ];
 
 const pageSize = 10;
+
+function formatElapsedTime(seconds: number): string {
+  const minutes = Math.floor(seconds / 60);
+  const remainingSeconds = String(seconds % 60).padStart(2, '0');
+  return `${minutes}:${remainingSeconds}`;
+}
+
+function uploadFileWithProgress(
+  url: string,
+  formData: FormData,
+  onProgress: (percentage: number, processing: boolean) => void,
+): Promise<{ ok: boolean; payload: UploadResponse }> {
+  return new Promise((resolve, reject) => {
+    const request = new XMLHttpRequest();
+    request.open('POST', url);
+    request.upload.addEventListener('progress', (event) => {
+      if (event.lengthComputable) {
+        onProgress(Math.min(100, Math.round((event.loaded / event.total) * 100)), false);
+      }
+    });
+    request.upload.addEventListener('load', () => onProgress(100, true));
+    request.addEventListener('load', () => {
+      let payload: UploadResponse;
+      try {
+        const parsed: unknown = JSON.parse(request.responseText);
+        payload = typeof parsed === 'object' && parsed !== null
+          ? parsed as UploadResponse
+          : { ok: false, message: 'Respons server tidak valid.' };
+      } catch {
+        payload = { ok: false, message: 'Respons server tidak valid.' };
+      }
+      resolve({ ok: request.status >= 200 && request.status < 300, payload });
+    });
+    request.addEventListener('error', () => reject(new Error('Koneksi terputus saat upload data.')));
+    request.addEventListener('abort', () => reject(new Error('Upload dibatalkan.')));
+    request.send(formData);
+  });
+}
 
 function getUploadEndpoint(type: string) {
   switch (type) {
@@ -46,6 +96,7 @@ function getUploadEndpoint(type: string) {
     case 'BFU':
       return '/api/upload/bfu';
     case 'H2':
+      return '/api/upload/h2-service';
     case 'H3':
     default:
       return '/api/upload/h23';
@@ -79,12 +130,10 @@ function SummaryStatCard({
 function FileDropZone({
   selectedFile,
   selectedType,
-  selectedMonth,
   onFileSelected,
 }: {
   selectedFile: File | null;
   selectedType: string;
-  selectedMonth: string;
   onFileSelected: (file: File | null) => void;
 }) {
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -115,7 +164,7 @@ function FileDropZone({
       <i className="fas fa-cloud-upload-alt" style={{ fontSize: '36px', color: '#CC0000', marginBottom: '8px' }} aria-hidden="true" />
       <p style={{ fontWeight: 600, margin: '4px 0' }}>Klik atau seret file ke sini</p>
       <div style={{ fontSize: '13px', color: 'var(--text-secondary)', marginBottom: '8px' }}>
-        {selectedTypeLabel} · {selectedMonth} · XLSX, XLS, CSV · Maks. 10 MB
+        {selectedTypeLabel} · XLSX, XLS, CSV · Maks. 10 MB
       </div>
       <div
         className="file-name"
@@ -143,7 +192,17 @@ function FileDropZone({
   );
 }
 
-function UploadTable({ rows }: { rows: UploadHistoryRecord[] }) {
+function UploadTable({
+  rows,
+  loading,
+  error,
+  onRetry,
+}: {
+  rows: UploadHistoryRecord[];
+  loading: boolean;
+  error: string | null;
+  onRetry: () => void;
+}) {
   return (
     <div className="table-wrap">
       <table>
@@ -151,27 +210,50 @@ function UploadTable({ rows }: { rows: UploadHistoryRecord[] }) {
           <tr>
             <th>Tanggal</th>
             <th>Jenis</th>
-            <th>Bulan</th>
             <th>Jumlah</th>
             <th>Status</th>
           </tr>
         </thead>
         <tbody>
-          {rows.length === 0 ? (
+          {loading && rows.length === 0 ? (
             <tr>
-              <td colSpan={5} style={{ textAlign: 'center', padding: '24px', color: 'var(--text-secondary)' }}>
+              <td colSpan={4} style={{ textAlign: 'center', padding: '24px', color: 'var(--text-secondary)' }}>
+                Memuat riwayat upload...
+              </td>
+            </tr>
+          ) : error && rows.length === 0 ? (
+            <tr>
+              <td colSpan={4} style={{ textAlign: 'center', padding: '24px' }}>
+                <div role="alert" style={{ marginBottom: '12px', color: 'var(--danger)' }}>{error}</div>
+                <ActionButton label="Coba lagi" tone="blue" icon="fa-rotate" onClick={onRetry} loading={loading} />
+              </td>
+            </tr>
+          ) : !loading && !error && rows.length === 0 ? (
+            <tr>
+              <td colSpan={4} style={{ textAlign: 'center', padding: '24px', color: 'var(--text-secondary)' }}>
                 Belum ada riwayat upload.
               </td>
             </tr>
-          ) : rows.map((row, index) => (
-            <tr key={`${row.date}-${row.type}-${index}`}>
-              <td>{row.date}</td>
-              <td><span className="badge info">{row.type}</span></td>
-              <td>{row.month}</td>
-              <td><strong>{row.count.toLocaleString()}</strong> data</td>
-              <td><span className="badge success">{row.status}</span></td>
-            </tr>
-          ))}
+          ) : (
+            <>
+              {error && (
+                <tr>
+                  <td colSpan={4} style={{ textAlign: 'center', padding: '12px' }}>
+                    <span role="alert" style={{ color: 'var(--danger)', marginRight: '12px' }}>{error}</span>
+                    <ActionButton label="Coba lagi" tone="blue" icon="fa-rotate" onClick={onRetry} loading={loading} />
+                  </td>
+                </tr>
+              )}
+              {rows.map((row, index) => (
+                <tr key={`${row.date}-${row.type}-${index}`}>
+                  <td>{row.date}</td>
+                  <td><span className="badge info">{row.type}</span></td>
+                  <td><strong>{row.count.toLocaleString()}</strong> data</td>
+                  <td><span className="badge success">{row.status}</span></td>
+                </tr>
+              ))}
+            </>
+          )}
         </tbody>
       </table>
     </div>
@@ -254,11 +336,19 @@ function PaginationControls({
 export function UploadView() {
   const { showToast } = useCrmToast();
   const [history, setHistory] = useState<UploadHistoryRecord[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(true);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const [historyRefreshKey, setHistoryRefreshKey] = useState(0);
   const [selectedType, setSelectedType] = useState('H1');
-  const [selectedMonth, setSelectedMonth] = useState('2026-08');
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [isUploading, setIsUploading] = useState(false);
-  const [uploadProgress, setUploadProgress] = useState(0);
+  const [uploadPercent, setUploadPercent] = useState(0);
+  const [isServerProcessing, setIsServerProcessing] = useState(false);
+  const [uploadElapsedSeconds, setUploadElapsedSeconds] = useState(0);
+  const [uploadStatus, setUploadStatus] = useState<{
+    type: 'success' | 'warning' | 'error';
+    message: string;
+  } | null>(null);
   const [isRunningIntegration, setIsRunningIntegration] = useState(false);
   const [isDownloadingCsv, setIsDownloadingCsv] = useState(false);
   const [actionStatus, setActionStatus] = useState<{ type: 'success' | 'error' | 'warning' | 'info'; message: string } | null>(null);
@@ -269,6 +359,8 @@ export function UploadView() {
     completeCustomers: 0,
     incompleteCustomers: 0,
   });
+  const [integrationError, setIntegrationError] = useState('');
+  const [integrationRefreshKey, setIntegrationRefreshKey] = useState(0);
   const [page, setPage] = useState(1);
   const [loadingIntegration, setLoadingIntegration] = useState(true);
 
@@ -277,6 +369,7 @@ export function UploadView() {
 
     const loadIntegration = async () => {
       setLoadingIntegration(true);
+      setIntegrationError('');
 
       try {
         const { data, error } = await safeFetchJson<{ rows: IntegratedRecord[]; summary?: IntegrationSummary }>(
@@ -297,8 +390,8 @@ export function UploadView() {
           completeCustomers: 0,
           incompleteCustomers: data?.rows?.length ?? 0,
         });
-      } catch {
-        if (active) setIntegratedData([]);
+      } catch (error) {
+        if (active) setIntegrationError(getClientErrorMessage(error, 'Data konsumen terintegrasi gagal dimuat.'));
       } finally {
         if (active) setLoadingIntegration(false);
       }
@@ -306,18 +399,37 @@ export function UploadView() {
 
     loadIntegration();
 
-    void safeFetchJson<{ rows: UploadHistoryRecord[] }>(
-      '/api/upload/history',
-      { cache: 'no-store' },
-      { rows: [] },
-    ).then(({ data }) => {
-      if (active) setHistory(data?.rows ?? []);
-    });
-
     return () => {
       active = false;
     };
-  }, []);
+  }, [integrationRefreshKey]);
+
+  useEffect(() => {
+    let active = true;
+
+    const loadHistory = async () => {
+      setHistoryLoading(true);
+      setHistoryError(null);
+      const { data, error } = await safeFetchJson<{ rows: UploadHistoryRecord[] }>(
+        '/api/upload/history',
+        { cache: 'no-store' },
+        { rows: [] },
+      );
+
+      if (!active) return;
+      if (error) {
+        setHistoryError(error);
+      } else {
+        setHistory(data?.rows ?? []);
+      }
+      setHistoryLoading(false);
+    };
+
+    void loadHistory();
+    return () => {
+      active = false;
+    };
+  }, [historyRefreshKey]);
 
   const handleFileSelection = (file: File | null) => {
     if (!file) {
@@ -341,6 +453,7 @@ export function UploadView() {
     }
 
     setSelectedFile(file);
+    setUploadStatus(null);
     showToast('info', `File "${file.name}" (${(file.size / 1024).toFixed(1)} KB) siap diupload.`);
   };
 
@@ -357,72 +470,79 @@ export function UploadView() {
     }
 
     setIsUploading(true);
-    setUploadProgress(8);
+    setUploadPercent(0);
+    setIsServerProcessing(false);
+    setUploadElapsedSeconds(0);
+    setUploadStatus(null);
     showToast('info', `Upload ${selectedFile.name} sedang diproses. Mohon tunggu.`);
-
-    const progressTimer = window.setInterval(() => {
-      setUploadProgress((current) => Math.min(current + Math.max(1, Math.round((92 - current) / 8)), 92));
-    }, 450);
+    const startedAt = Date.now();
+    const elapsedTimer = window.setInterval(() => {
+      setUploadElapsedSeconds(Math.floor((Date.now() - startedAt) / 1000));
+    }, 1000);
 
     const formData = new FormData();
     formData.append('file', selectedFile);
-    formData.append('month', selectedMonth);
 
     if (type !== 'H1') {
       formData.append('type', type);
     }
 
     try {
-      const response = await fetch(getUploadEndpoint(type), {
-        method: 'POST',
-        body: formData,
-      });
+      const { ok, payload } = await uploadFileWithProgress(
+        getUploadEndpoint(type),
+        formData,
+        (percentage, processing) => {
+          setUploadPercent(percentage);
+          setIsServerProcessing(processing);
+        },
+      );
 
-      const payload = await response.json().catch(() => ({
-        ok: false,
-        message: 'Respons server tidak valid.',
-      }));
-
-      if (!response.ok || !payload?.ok) {
-        showToast('error', payload?.message || 'Upload data gagal diproses.');
+      if (!ok || !payload?.ok) {
+        const message = payload?.message || 'Upload data gagal diproses.';
+        setUploadStatus({ type: 'error', message });
+        showToast('error', message);
         return;
       }
 
       const count = typeof payload.totalRows === 'number'
         ? payload.totalRows
         : Array.isArray(payload.preview) ? payload.preview.length : 0;
+      const importedRows = typeof payload.importedRows === 'number' ? payload.importedRows : count;
+      const updatedRows = typeof payload.updatedSales === 'number' ? payload.updatedSales : null;
+      const warnings = typeof payload.warnings === 'number' ? payload.warnings : 0;
+      const duplicateRows = typeof payload.duplicateRows === 'number' ? payload.duplicateRows : 0;
       const newRecord: UploadHistoryRecord = {
         date: getToday(),
         type,
-        month: selectedMonth,
         count,
-        status: 'Berhasil',
+        status: warnings > 0 ? 'Selesai dengan warning' : 'Berhasil',
       };
 
       setHistory((current) => [newRecord, ...current]);
-      const historyResult = await safeFetchJson<{ rows: UploadHistoryRecord[] }>(
-        '/api/upload/history',
-        { cache: 'no-store' },
-        { rows: [] },
-      );
-      if (!historyResult.error) setHistory(historyResult.data?.rows ?? []);
-      const importedRows = typeof payload.importedRows === 'number' ? payload.importedRows : count;
-      const updatedRows = typeof payload.updatedSales === 'number' ? payload.updatedSales : 0;
-      const warnings = typeof payload.warnings === 'number' ? payload.warnings : 0;
-      const duplicateRows = typeof payload.duplicateRows === 'number' ? payload.duplicateRows : 0;
+      setHistoryRefreshKey((current) => current + 1);
+      setIntegrationRefreshKey((current) => current + 1);
+      const completionMessage = warnings > 0
+        ? `Data sudah terupload: ${importedRows} baris berhasil diproses dan ${warnings} baris perlu ditinjau.`
+        : `Data sudah terupload: ${importedRows} baris berhasil diproses.`;
+      setUploadStatus({ type: warnings > 0 ? 'warning' : 'success', message: completionMessage });
       showToast(
         warnings > 0 ? 'warning' : 'success',
-        `Upload "${selectedFile.name}" selesai: ${count} baris dibaca, ${importedRows} berhasil diproses, ${updatedRows} data diperbarui${duplicateRows > 0 ? `, ${duplicateRows} duplikat diperbarui` : ''}${warnings > 0 ? `, ${warnings} warning` : ''}.`,
+        `Upload "${selectedFile.name}" selesai: ${count} baris dibaca, ${importedRows} berhasil diproses${updatedRows === null ? '' : `, ${updatedRows} data diperbarui`}${duplicateRows > 0 ? `, ${duplicateRows} duplikat terdeteksi` : ''}${warnings > 0 ? `, ${warnings} warning` : ''}.`,
       );
-      setUploadProgress(100);
+      setUploadPercent(100);
+      setIsServerProcessing(false);
       await new Promise((resolve) => window.setTimeout(resolve, 350));
       setSelectedFile(null);
     } catch (error) {
-      showToast('error', getClientErrorMessage(error, 'Upload data gagal diproses.'));
+      const message = getClientErrorMessage(error, 'Upload data gagal diproses.');
+      setUploadStatus({ type: 'error', message });
+      showToast('error', message);
     } finally {
-      window.clearInterval(progressTimer);
+      window.clearInterval(elapsedTimer);
       setIsUploading(false);
-      setUploadProgress(0);
+      setUploadPercent(0);
+      setIsServerProcessing(false);
+      setUploadElapsedSeconds(0);
     }
   };
 
@@ -439,6 +559,7 @@ export function UploadView() {
     }
 
     setIsRunningIntegration(true);
+    setIntegrationError('');
     setActionStatus({ type: 'info', message: 'Integrasi data sedang berjalan. Mohon tunggu...' });
 
     try {
@@ -459,12 +580,14 @@ export function UploadView() {
         completeCustomers: 0,
         incompleteCustomers: rows.length,
       });
+      setIntegrationError('');
 
       const successMessage = `Integrasi berhasil diselesaikan! ${rows.length} data konsumen terhubung lintas sistem AHASS, H1, H2, dan H3.`;
       setActionStatus({ type: 'success', message: successMessage });
       showToast('success', successMessage);
     } catch (error) {
       const message = getClientErrorMessage(error, 'Integrasi gagal dimuat. Silakan coba lagi.');
+      setIntegrationError(message);
       setActionStatus({ type: 'error', message });
       showToast('error', message);
     } finally {
@@ -532,7 +655,7 @@ export function UploadView() {
         <div className="card">
           <div style={{ display: 'flex', gap: '8px', alignItems: 'center', marginBottom: '16px', color: 'var(--text-secondary)', fontSize: '13px' }}>
             <strong style={{ color: 'var(--text-primary)' }}>Langkah 1</strong>
-            <span>Pilih jenis data, bulan, file, lalu upload.</span>
+            <span>Pilih jenis data, file, lalu upload.</span>
           </div>
 
           <div className="form-row-5" style={{ display: 'flex', flexWrap: 'wrap', gap: '12px', alignItems: 'flex-end' }}>
@@ -545,11 +668,6 @@ export function UploadView() {
                   <option key={option.value} value={option.value}>{option.label}</option>
                 ))}
               </select>
-            </div>
-
-            <div className="form-group" style={{ flex: '1 1 160px' }}>
-              <label htmlFor="uploadMonth">Bulan Data</label>
-              <input type="month" id="uploadMonth" value={selectedMonth} onChange={(event) => setSelectedMonth(event.target.value)} />
             </div>
 
             <div className="form-group">
@@ -566,26 +684,46 @@ export function UploadView() {
           <FileDropZone
             selectedFile={selectedFile}
             selectedType={selectedType}
-            selectedMonth={selectedMonth}
             onFileSelected={handleFileSelection}
           />
           {isUploading && (
             <div className="upload-progress" role="status" aria-live="polite">
               <div className="upload-progress-label">
-                <span>Data sedang diupload dan diproses...</span>
-                <strong>{uploadProgress}%</strong>
+                <span>{isServerProcessing ? 'File diterima; server sedang memproses data...' : 'Mengirim file ke server...'}</span>
+                <strong>{isServerProcessing ? formatElapsedTime(uploadElapsedSeconds) : `${uploadPercent}%`}</strong>
               </div>
               <div className="upload-progress-track" aria-hidden="true">
-                <div className="upload-progress-bar" style={{ width: `${uploadProgress}%` }} />
+                <div
+                  className={`upload-progress-bar${isServerProcessing ? ' upload-progress-bar-indeterminate' : ''}`}
+                  style={isServerProcessing ? undefined : { width: `${uploadPercent}%` }}
+                />
               </div>
-              <p className="upload-progress-hint">Jangan tutup halaman sampai proses selesai.</p>
+              <p className="upload-progress-hint">
+                {isServerProcessing
+                  ? 'File besar dapat memerlukan beberapa menit. Jangan tutup halaman sampai proses selesai.'
+                  : 'Persentase menunjukkan proses pengiriman file ke server.'}
+              </p>
+            </div>
+          )}
+          {uploadStatus && (
+            <div className={`alert ${uploadStatus.type}`} role={uploadStatus.type === 'error' ? 'alert' : 'status'} aria-live="polite">
+              <i
+                className={`fas ${uploadStatus.type === 'error' ? 'fa-circle-exclamation' : 'fa-circle-check'}`}
+                aria-hidden="true"
+              />{' '}
+              {uploadStatus.message}
             </div>
           )}
 
           <h3 style={{ marginTop: '24px' }}>
             <i className="fas fa-clock-rotate-left" aria-hidden="true" /> Riwayat Upload
           </h3>
-          <UploadTable rows={history} />
+          <UploadTable
+            rows={history}
+            loading={historyLoading}
+            error={historyError}
+            onRetry={() => setHistoryRefreshKey((current) => current + 1)}
+          />
         </div>
 
         <div className="card">
@@ -595,6 +733,14 @@ export function UploadView() {
           <p style={{ color: 'var(--text-secondary)', fontSize: '13px', marginBottom: '16px' }}>
             Gabungkan semua data dari AHASS, H1, H2, H3 menjadi satu database konsumen terintegrasi.
           </p>
+
+          {integrationError && (
+            <DataLoadError
+              message={integrationError}
+              onRetry={() => setIntegrationRefreshKey((current) => current + 1)}
+              loading={loadingIntegration}
+            />
+          )}
 
           <div className="stats-grid">
             <SummaryStatCard icon="fa-users" value={totalIntegrated} label="Total Konsumen" tone="cyan" />
@@ -685,7 +831,9 @@ export function UploadView() {
                 )) : (
                   <tr>
                     <td colSpan={5} style={{ textAlign: 'center', padding: '24px', color: 'var(--text-secondary)' }}>
-                      Belum ada data terintegrasi. Upload data terlebih dahulu, lalu klik <strong>Jalankan Integrasi</strong>.
+                      {integrationError
+                        ? 'Data terintegrasi tidak dapat dimuat.'
+                        : <>Belum ada data terintegrasi. Upload data terlebih dahulu, lalu klik <strong>Jalankan Integrasi</strong>.</>}
                     </td>
                   </tr>
                 )}

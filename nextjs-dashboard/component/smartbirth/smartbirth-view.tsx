@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import { CrmShell, useCrmToast } from '@/component/layout/crm-shell';
+import { DataLoadError } from '@/component/layout/data-load-error';
 import { downloadCsvFile } from '@/lib/crm-data';
 
 type BirthdayCustomer = {
@@ -22,13 +23,6 @@ type BirthdayFollowUp = {
   deal: string;
   date: string;
 };
-
-const monthOptions = [
-  { value: '2026-08', label: 'Agustus 2026' },
-  { value: '2026-07', label: 'Juli 2026' },
-  { value: '2026-06', label: 'Juni 2026' },
-  { value: '2026-05', label: 'Mei 2026' },
-];
 
 function StatCard({
   icon,
@@ -102,7 +96,10 @@ export function SmartBirthView() {
   const [fuPage, setFuPage] = useState(1);
   const [birthdayCustomers, setBirthdayCustomers] = useState<BirthdayCustomer[]>([]);
   const [fuList, setFuList] = useState<BirthdayFollowUp[]>([]);
+  const [availableMonths, setAvailableMonths] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+  const [reloadKey, setReloadKey] = useState(0);
   const [savingFollowUp, setSavingFollowUp] = useState(false);
   const [followUpForm, setFollowUpForm] = useState({ customerId: '', followUpDate: new Date().toISOString().slice(0, 10), contactStatus: 'Belum dihubungi', dealStatus: 'Belum deal' });
   const pageSize = 10;
@@ -112,19 +109,19 @@ export function SmartBirthView() {
 
     const load = async () => {
       setLoading(true);
+      setLoadError('');
       try {
         const response = await fetch(`/api/smartbirth?month=${encodeURIComponent(selectedMonth)}`, {
           cache: 'no-store',
         });
         const payload = await response.json();
+        if (!response.ok) throw new Error(payload?.message || 'Data Smart Birth gagal dimuat.');
         if (!active) return;
         setBirthdayCustomers(payload.birthdayCustomers ?? []);
         setFuList(payload.followUps ?? []);
-      } catch {
-        if (active) {
-          setBirthdayCustomers([]);
-          setFuList([]);
-        }
+        setAvailableMonths(payload.availableMonths ?? []);
+      } catch (error) {
+        if (active) setLoadError(error instanceof Error ? error.message : 'Data Smart Birth gagal dimuat.');
       } finally {
         if (active) setLoading(false);
       }
@@ -132,7 +129,7 @@ export function SmartBirthView() {
 
     load();
     return () => { active = false; };
-  }, [selectedMonth]);
+  }, [selectedMonth, reloadKey]);
 
   const totalBirthday = birthdayCustomers.length;
   const buyersCount = birthdayCustomers.filter((customer) => customer.followUp?.deal.toLowerCase() === 'deal').length;
@@ -140,7 +137,7 @@ export function SmartBirthView() {
   const salesContribution = '—';
 
   const birthdayPurchasers = useMemo(() => {
-    return birthdayCustomers.slice(0, 100).map((c) => {
+    return birthdayCustomers.map((c) => {
       const usesPromo = c.followUp?.deal.toLowerCase() === 'deal';
       return {
         ...c,
@@ -198,10 +195,14 @@ export function SmartBirthView() {
       }
 
       const saved = payload.record as BirthdayFollowUp;
-      setFuList((current) => [saved, ...current.filter((item) => !(item.customerId === saved.customerId && item.date === saved.date))]);
-      setBirthdayCustomers((current) => current.map((customer) => customer.id === saved.customerId
-        ? { ...customer, followUp: { contact: saved.contact, deal: saved.deal } }
-        : customer));
+      if (saved.date.startsWith(selectedMonth)) {
+        setFuList((current) => [saved, ...current.filter((item) => !(item.customerId === saved.customerId && item.date === saved.date))]);
+        setBirthdayCustomers((current) => current.map((customer) => customer.id === saved.customerId
+          ? { ...customer, followUp: { contact: saved.contact, deal: saved.deal } }
+          : customer));
+      } else {
+        setReloadKey((current) => current + 1);
+      }
       showToast('success', `Hasil follow-up ${saved.name} berhasil disimpan.`);
     } catch (error) {
       showToast('error', error instanceof Error ? error.message : 'Gagal menyimpan hasil follow-up.');
@@ -217,6 +218,13 @@ export function SmartBirthView() {
           <h2>SMART BIRTH</h2>
           <p>Performa promo ulang tahun dan hasil follow-up dibanding penjualan H1.</p>
         </div>
+        {loadError && (
+          <DataLoadError
+            message={loadError}
+            onRetry={() => setReloadKey((current) => current + 1)}
+            loading={loading}
+          />
+        )}
 
         <div className="filter-bar">
           <label htmlFor="h1MonthFilter">
@@ -230,9 +238,9 @@ export function SmartBirthView() {
               setBdayPage(1);
             }}
           >
-            {monthOptions.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
+            {availableMonths.map((month) => (
+              <option key={month} value={month}>
+                {new Date(`${month}-01T00:00:00`).toLocaleDateString('id-ID', { month: 'long', year: 'numeric' })}
               </option>
             ))}
           </select>
@@ -271,7 +279,7 @@ export function SmartBirthView() {
                 {pagedPurchasers.length === 0 ? (
                   <tr>
                     <td colSpan={5} style={{ textAlign: 'center', color: 'var(--text-secondary)', padding: '18px' }}>
-                      {loading ? 'Memuat data...' : 'Belum ada data konsumen ulang tahun untuk bulan ini.'}
+                      {loading ? 'Memuat data...' : loadError ? 'Data Smart Birth tidak dapat dimuat.' : 'Belum ada data konsumen ulang tahun untuk bulan ini.'}
                     </td>
                   </tr>
                 ) : pagedPurchasers.map((p, i) => (
@@ -308,8 +316,8 @@ export function SmartBirthView() {
             <StatCard icon="fa-users" value={totalBirthday.toLocaleString()} label="Ulang Tahun (database)" tone="blue" variant="static" />
             <StatCard icon="fa-motorcycle" value="—" label="Penjualan H1 bulan ini" tone="green" variant="static" />
             <StatCard icon="fa-phone-alt" value={bfuTotal} label="Total di-FU" tone="blue" />
-            <StatCard icon="fa-comment-dots" value={bfuTerhubung} label={`Terhubung (${((bfuTerhubung / bfuTotal) * 100).toFixed(0)}%)`} tone="green" />
-            <StatCard icon="fa-handshake" value={bfuDeal} label={`Deal (${((bfuDeal / bfuTotal) * 100).toFixed(0)}%)`} tone="purple" />
+            <StatCard icon="fa-comment-dots" value={bfuTerhubung} label={`Terhubung (${(bfuTotal ? (bfuTerhubung / bfuTotal) * 100 : 0).toFixed(0)}%)`} tone="green" />
+            <StatCard icon="fa-handshake" value={bfuDeal} label={`Deal (${(bfuTotal ? (bfuDeal / bfuTotal) * 100 : 0).toFixed(0)}%)`} tone="purple" />
           </div>
 
           <p style={{ fontSize: '12px', color: 'var(--text-secondary)', margin: '12px 0' }}>
@@ -371,7 +379,7 @@ export function SmartBirthView() {
                 {fuList.length === 0 ? (
                   <tr>
                     <td colSpan={5} style={{ textAlign: 'center', color: 'var(--text-secondary)', padding: '18px' }}>
-                      {loading ? 'Memuat data...' : 'Belum ada data follow-up ulang tahun untuk bulan ini.'}
+                      {loading ? 'Memuat data...' : loadError ? 'Data follow-up tidak dapat dimuat.' : 'Belum ada data follow-up ulang tahun untuk bulan ini.'}
                     </td>
                   </tr>
                 ) : fuList.map((f, i) => (

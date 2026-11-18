@@ -13,6 +13,7 @@ export type NormalizedLcrRow = {
   ring: string | null;
   isTreated: boolean;
   treatmentStatus: string | null;
+  invoiceDate: Date | null;
   raw: Record<string, unknown>;
 };
 
@@ -38,6 +39,8 @@ const HEADER_ALIASES: Record<string, string> = {
   'tipe motor': 'tipe_motor',
   'type motor': 'tipe_motor',
   'kecamatan': 'kecamatan',
+  'tanggal faktur': 'tanggal_faktur',
+  'tanggal_faktur': 'tanggal_faktur',
 };
 
 function normalizeText(value: string | number | null | undefined): string | null {
@@ -60,6 +63,33 @@ function normalizePhone(value: string | number | null | undefined): string | nul
   return digits.startsWith('62') ? `0${digits.slice(2)}` : digits.startsWith('0') ? digits : `0${digits}`;
 }
 
+export function normalizeLcrInvoiceDate(value: string | number | null | undefined): Date | null {
+  const text = normalizeText(value);
+  if (!text) return null;
+
+  if (/^\d+(?:\.\d+)?$/.test(text)) {
+    const serial = Number(text);
+    if (!Number.isFinite(serial) || serial <= 0) return null;
+    return new Date(Date.UTC(1899, 11, 30) + Math.floor(serial) * 24 * 60 * 60 * 1000);
+  }
+
+  const isoDate = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(text);
+  if (isoDate) {
+    const [, year, month, day] = isoDate;
+    return new Date(Date.UTC(Number(year), Number(month) - 1, Number(day)));
+  }
+
+  const dayFirstDate = /^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/.exec(text);
+  if (dayFirstDate) {
+    const [, day, month, year] = dayFirstDate;
+    return new Date(Date.UTC(Number(year), Number(month) - 1, Number(day)));
+  }
+
+  const parsed = new Date(text);
+  if (Number.isNaN(parsed.getTime())) return null;
+  return new Date(Date.UTC(parsed.getUTCFullYear(), parsed.getUTCMonth(), parsed.getUTCDate()));
+}
+
 export function buildLcrHeaderMap(headers: Array<string | null | undefined>): Record<string, string> {
   const map: Record<string, string> = {};
 
@@ -75,7 +105,11 @@ export function buildLcrHeaderMap(headers: Array<string | null | undefined>): Re
 }
 
 export function normalizeLcrRow(row: LcrSourceRow): NormalizedLcrRow {
-  const treatmentStatus = normalizeText(row.sudah_dilakukan_pengerjaan ?? row['Sudah dilakukan Pengerjaan']);
+  const treatmentStatus = normalizeText(
+    row.sudah_dilakukan_pengerjaan
+      ?? row['Sudah dilakukan Pengerjaan']
+      ?? row['Sudah dilakukan Pengerjaan (Treatment/penggantian)'],
+  );
   const isTreated = treatmentStatus ? /sudah\s+lcr|treated|done|selesai/i.test(treatmentStatus) : false;
 
   const normalized: NormalizedLcrRow = {
@@ -91,6 +125,7 @@ export function normalizeLcrRow(row: LcrSourceRow): NormalizedLcrRow {
     ring: normalizeText(row.area_ring ?? row['Area Ring']),
     isTreated,
     treatmentStatus: treatmentStatus ?? null,
+    invoiceDate: normalizeLcrInvoiceDate(row.tanggal_faktur ?? row['Tanggal Faktur']),
     raw: { ...row },
   };
 

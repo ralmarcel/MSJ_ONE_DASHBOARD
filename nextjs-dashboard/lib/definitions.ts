@@ -172,7 +172,6 @@ export type BirthdayFuRecord = {
 export type UploadHistoryRecord = {
   date: string;
   type: string;
-  month: string;
   count: number;
   status: string;
 };

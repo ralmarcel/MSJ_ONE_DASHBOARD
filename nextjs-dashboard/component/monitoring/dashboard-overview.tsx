@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { CrmShell, useCrmModal, useCrmToast } from '@/component/layout/crm-shell';
+import { DataLoadError } from '@/component/layout/data-load-error';
 import {
   calculateAge,
   getBirthdayStatus,
@@ -61,6 +62,14 @@ const monthOptions = Array.from({ length: 12 }, (_, index) => {
 });
 
 export function DashboardOverview() {
+  return (
+    <CrmShell title="Monitoring" crumb="Main">
+      <DashboardOverviewContent />
+    </CrmShell>
+  );
+}
+
+function DashboardOverviewContent() {
   const { openModal } = useCrmModal();
   const { showToast } = useCrmToast();
   const hasLoadedMonitoring = useRef(false);
@@ -73,6 +82,8 @@ export function DashboardOverview() {
   const [eventPage, setEventPage] = useState(1);
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+  const [reloadKey, setReloadKey] = useState(0);
   const pageSize = 10;
 
   useEffect(() => {
@@ -80,6 +91,7 @@ export function DashboardOverview() {
 
     const loadSummary = async () => {
       setLoading(true);
+      setLoadError('');
 
       try {
         const { data, error } = await safeFetchJson<DashboardSummary>(
@@ -114,17 +126,7 @@ export function DashboardOverview() {
           const message = getClientErrorMessage(error, 'Data monitoring gagal dimuat.');
           console.error('Monitoring summary load error:', message);
           showToast('error', message);
-          setSummary({
-            totalCustomers: 0,
-            birthdayTodayCount: 0,
-            birthdayMonthCount: 0,
-            birthdayTodayList: [],
-            birthdayList: [],
-            eventList: [],
-            monthlyRepairOrders: [],
-            roByAhass: [],
-            salesTrend: [],
-          });
+          setLoadError(message);
         }
       } finally {
         if (active) {
@@ -138,7 +140,7 @@ export function DashboardOverview() {
     return () => {
       active = false;
     };
-  }, [selectedMonth]);
+  }, [selectedMonth, reloadKey]);
 
   const birthdayList = summary?.birthdayList ?? [];
   const birthdayTodayList = summary?.birthdayTodayList ?? [];
@@ -166,16 +168,16 @@ export function DashboardOverview() {
 
   const recentEvents = eventList.slice(0, 3);
 
-  const handleDownloadBirthdayCsv = () => {
-    if (birthdayList.length === 0) {
-      showToast('warning', 'Tidak ada data ulang tahun untuk diunduh pada periode ini.');
+  const downloadBirthdayList = (customers: typeof birthdayList, fileName: string, period: string) => {
+    if (customers.length === 0) {
+      showToast('warning', `Tidak ada data ulang tahun untuk diunduh ${period}.`);
       return;
     }
 
     downloadCsvFile(
-      `Konsumen_Ultah_${selectedMonth}.csv`,
+      fileName,
       ['Nama', 'Tanggal Lahir', 'No HP', 'Usia', 'Status'],
-      birthdayList.map((c) => [
+      customers.map((c) => [
         c.name,
         c.birth,
         c.phone,
@@ -183,8 +185,12 @@ export function DashboardOverview() {
         getBirthdayStatus(c.birth),
       ])
     );
-    showToast('success', `${birthdayList.length} data ulang tahun berhasil diunduh.`);
+    showToast('success', `${customers.length} data ulang tahun berhasil diunduh.`);
   };
+  const handleDownloadBirthdayCsv = () =>
+    downloadBirthdayList(birthdayList, `Konsumen_Ultah_${selectedMonth}.csv`, 'pada periode ini');
+  const handleDownloadBirthdayTodayCsv = () =>
+    downloadBirthdayList(birthdayTodayList, 'Konsumen_Ultah_Hari_Ini.csv', 'hari ini');
 
   const handleDownloadEventCsv = () => {
     if (eventList.length === 0) {
@@ -263,7 +269,7 @@ export function DashboardOverview() {
               </tr>
             </thead>
             <tbody>
-              {birthdayTodayList.slice(0, 10).map((c, i) => (
+              {birthdayTodayList.map((c, i) => (
                 <tr key={i}>
                   <td>{c.name}</td>
                   <td>{c.birth}</td>
@@ -273,7 +279,7 @@ export function DashboardOverview() {
             </tbody>
           </table>
         </div>,
-        handleDownloadBirthdayCsv
+        handleDownloadBirthdayTodayCsv
       );
     } else if (type === 'month') {
       openModal(
@@ -333,12 +339,18 @@ export function DashboardOverview() {
   };
 
   return (
-    <CrmShell title="Monitoring" crumb="Main">
-      <div id="monitoring" className="tab-content" style={{ display: 'block' }}>
+    <div id="monitoring" className="tab-content" style={{ display: 'block' }}>
         <div className="page-heading">
           <h2>Monitoring</h2>
           <p>Ringkasan operasional pelanggan, ulang tahun, dan registrasi event AHASS.</p>
         </div>
+        {loadError && (
+          <DataLoadError
+            message={loadError}
+            onRetry={() => setReloadKey((current) => current + 1)}
+            loading={loading}
+          />
+        )}
 
         <div className="filter-bar">
           <label htmlFor="monitoringMonthFilter">
@@ -523,7 +535,7 @@ export function DashboardOverview() {
                   {pagedBirthdays.length === 0 && (
                     <tr>
                       <td colSpan={6} style={{ textAlign: 'center', padding: '24px', color: 'var(--text-secondary)' }}>
-                        Tidak ada konsumen berulang tahun pada periode ini.
+                        {loadError ? 'Data ulang tahun tidak dapat dimuat.' : 'Tidak ada konsumen berulang tahun pada periode ini.'}
                       </td>
                     </tr>
                   )}
@@ -623,6 +635,13 @@ export function DashboardOverview() {
                     <td>{e.date}</td>
                   </tr>
                 ))}
+                {pagedEvents.length === 0 && (
+                  <tr>
+                    <td colSpan={6} style={{ textAlign: 'center', padding: '24px', color: 'var(--text-secondary)' }}>
+                      {loadError ? 'Data event tidak dapat dimuat.' : 'Belum ada data event pada periode ini.'}
+                    </td>
+                  </tr>
+                )}
               </tbody>
             </table>
           </div>
@@ -656,7 +675,6 @@ export function DashboardOverview() {
             </div>
           </div>
         </div>
-      </div>
-    </CrmShell>
+    </div>
   );
 }

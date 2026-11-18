@@ -24,11 +24,19 @@ function monthNumberFromDate(date: Date): number {
 export async function GET(request: Request) {
   try {
     const { searchParams } = new URL(request.url);
-    const selectedMonth = searchParams.get('month') ?? new Date().toISOString().slice(0, 7);
+    const selectedMonth = searchParams.get('month') ?? new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Makassar',
+      year: 'numeric',
+      month: '2-digit',
+    }).format(new Date());
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(selectedMonth)) {
+      return NextResponse.json({ ok: false, message: 'Format bulan harus YYYY-MM.' }, { status: 400 });
+    }
     const [year, month] = selectedMonth.split('-').map(Number);
-    const monthDate = new Date(year || new Date().getFullYear(), (month || 1) - 1, 1, 0, 0, 0, 0);
+    const monthDate = new Date(Date.UTC(year, month - 1, 1));
+    const monthEnd = new Date(Date.UTC(year, month, 1));
 
-    const [customers, followUps] = await Promise.all([
+    const [customers, followUps, h1Sales] = await Promise.all([
       prisma.customer.findMany({
         where: { birthDate: { not: null } },
         select: {
@@ -38,12 +46,16 @@ export async function GET(request: Request) {
           phone: true,
           h1Sales: {
             select: { id: true },
+            where: { invoiceDate: { gte: monthDate, lt: monthEnd } },
           },
         },
       }),
       prisma.birthdayFollowUp.findMany({
         include: { customer: true },
         orderBy: { followUpDate: 'desc' },
+      }),
+      prisma.h1Sale.findMany({
+        select: { invoiceDate: true },
       }),
     ]);
 
@@ -85,9 +97,13 @@ export async function GET(request: Request) {
         deal: item.dealStatus ?? 'Belum ada deal',
         date: formatDateOnly(item.followUpDate),
       }));
+    const availableMonths = new Set([selectedMonth]);
+    for (const sale of h1Sales) availableMonths.add(monthKeyFromDate(new Date(sale.invoiceDate)));
+    for (const item of followUps) availableMonths.add(monthKeyFromDate(new Date(item.followUpDate)));
 
     return NextResponse.json({
       month: selectedMonth,
+      availableMonths: [...availableMonths].sort().reverse(),
       birthdayCustomers,
       followUps: followUpList,
       totalBirthday: birthdayCustomers.length,
@@ -97,15 +113,8 @@ export async function GET(request: Request) {
   } catch (error) {
     console.error('Failed to load smart birth summary', error);
     return NextResponse.json(
-      {
-        month: new Date().toISOString().slice(0, 7),
-        birthdayCustomers: [],
-        followUps: [],
-        totalBirthday: 0,
-        totalFollowUp: 0,
-        monthLabel: '',
-      },
-      { status: 200 }
+      { ok: false, message: 'Data Smart Birth gagal dimuat.' },
+      { status: 500 },
     );
   }
 }

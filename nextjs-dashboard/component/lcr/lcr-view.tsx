@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import { CrmShell, useCrmToast } from '@/component/layout/crm-shell';
+import { DataLoadError } from '@/component/layout/data-load-error';
 import { downloadCsvFile } from '@/lib/crm-data';
 
 type LcrRecord = {
@@ -75,6 +76,8 @@ export function LcrView() {
   const [showForm, setShowForm] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+  const [reloadKey, setReloadKey] = useState(0);
   const [form, setForm] = useState({ name: '', phone: '', nik: '', motor: '', district: '', status: 'Prospek', contact: 'Belum di-FU', result: 'Belum ada hasil' });
 
   useEffect(() => {
@@ -82,15 +85,19 @@ export function LcrView() {
 
     const load = async () => {
       setLoading(true);
+      setLoadError('');
       try {
         const response = await fetch('/api/lcr', { cache: 'no-store' });
+        if (!response.ok) {
+          const payload = await response.json().catch(() => null);
+          throw new Error(payload?.message || 'Data LCR gagal dimuat.');
+        }
         const payload = await response.json();
         if (!active) return;
         setRecords(payload.records ?? []);
       } catch (error) {
         if (active) {
-          setRecords([]);
-          showToast('error', error instanceof Error ? error.message : 'Data LCR gagal dimuat.');
+          setLoadError(error instanceof Error ? error.message : 'Data LCR gagal dimuat.');
         }
       } finally {
         if (active) setLoading(false);
@@ -99,7 +106,7 @@ export function LcrView() {
 
     load();
     return () => { active = false; };
-  }, []);
+  }, [reloadKey]);
 
   const filtered = useMemo(() => records.filter((row) => (motor === 'Semua' || row.motor === motor) && (district === 'Semua' || row.district === district) && (status === 'Semua' || row.status === status)), [records, motor, district, status]);
   const options = (key: 'motor' | 'district' | 'status') => ['Semua', ...Array.from(new Set(records.map((row) => row[key])))];
@@ -158,6 +165,13 @@ export function LcrView() {
           <h2>Monitoring dan Input FU LCR</h2>
           <p>Input hasil follow-up LCR dan pantau seluruh hasil berdasarkan tipe motor, kecamatan, dan status.</p>
         </div>
+        {loadError && (
+          <DataLoadError
+            message={loadError}
+            onRetry={() => setReloadKey((current) => current + 1)}
+            loading={loading}
+          />
+        )}
 
         <div className="filter-grid">
           {([
@@ -262,7 +276,9 @@ export function LcrView() {
                   </tr>
                 ) : filtered.length === 0 ? (
                   <tr>
-                    <td colSpan={9} style={{ textAlign: 'center', color: 'var(--text-secondary)', padding: '18px' }}>Belum ada data LCR untuk filter ini.</td>
+                    <td colSpan={9} style={{ textAlign: 'center', color: 'var(--text-secondary)', padding: '18px' }}>
+                      {loadError ? 'Data LCR tidak dapat dimuat.' : 'Belum ada data LCR untuk filter ini.'}
+                    </td>
                   </tr>
                 ) : filtered.map((row) => (
                   <tr key={`${row.phone}-${row.date}`}>

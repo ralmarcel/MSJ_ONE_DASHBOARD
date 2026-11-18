@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { CrmShell } from '@/component/layout/crm-shell';
+import { DataLoadError } from '@/component/layout/data-load-error';
 import { getClientErrorMessage, isValidEngineNumber, isValidPhone, safeFetchJson } from '@/lib/client-safe';
 
 type EventRecord = {
@@ -35,7 +36,7 @@ function AlertBox({ alert }: { alert: { type: 'success' | 'error'; text: string 
   );
 }
 
-function CustomerTable({ events }: { events: EventRecord[] }) {
+function CustomerTable({ events, loading, error }: { events: EventRecord[]; loading: boolean; error: string }) {
   return (
     <div className="table-wrap">
       <table>
@@ -48,7 +49,13 @@ function CustomerTable({ events }: { events: EventRecord[] }) {
           </tr>
         </thead>
         <tbody>
-          {events.slice(0, 8).map((ev, index) => (
+          {loading || events.length === 0 ? (
+            <tr>
+              <td colSpan={4} style={{ textAlign: 'center', padding: '18px', color: 'var(--text-secondary)' }}>
+                {loading ? 'Memuat data event...' : error ? 'Data event tidak dapat dimuat.' : 'Belum ada data event AHASS.'}
+              </td>
+            </tr>
+          ) : events.slice(0, 8).map((ev, index) => (
             <tr key={`${ev.id ?? ev.phone}-${index}`}>
               <td><strong>{ev.name}</strong></td>
               <td>{ev.phone}</td>
@@ -64,6 +71,9 @@ function CustomerTable({ events }: { events: EventRecord[] }) {
 
 export function CustomersPage({ restrictedAccess = false }: { restrictedAccess?: boolean }) {
   const [events, setEvents] = useState<EventRecord[]>([]);
+  const [eventsLoading, setEventsLoading] = useState(true);
+  const [eventsError, setEventsError] = useState('');
+  const [eventsReloadKey, setEventsReloadKey] = useState(0);
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [engine, setEngine] = useState('');
@@ -76,6 +86,8 @@ export function CustomersPage({ restrictedAccess = false }: { restrictedAccess?:
     let active = true;
 
     const loadEvents = async () => {
+      setEventsLoading(true);
+      setEventsError('');
       const { data, error } = await safeFetchJson<{ events: EventRecord[] }>(
         '/api/events',
         { cache: 'no-store' },
@@ -84,16 +96,19 @@ export function CustomersPage({ restrictedAccess = false }: { restrictedAccess?:
 
       if (!active) return;
       if (error) {
-        setEvents([]);
+        setEventsError(error);
         return;
       }
 
       setEvents(data?.events ?? []);
+      setEventsLoading(false);
     };
 
-    loadEvents();
+    void loadEvents().finally(() => {
+      if (active) setEventsLoading(false);
+    });
     return () => { active = false; };
-  }, []);
+  }, [eventsReloadKey]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -138,6 +153,7 @@ export function CustomersPage({ restrictedAccess = false }: { restrictedAccess?:
       }
 
       setEvents((current) => [data.event, ...current]);
+      setEventsError('');
       setName('');
       setPhone('');
       setEngine('');
@@ -278,7 +294,14 @@ export function CustomersPage({ restrictedAccess = false }: { restrictedAccess?:
               <h3>
                 <i className="fas fa-history" aria-hidden="true" /> Konsumen Baru Disimpan ({events.length})
               </h3>
-              <CustomerTable events={events} />
+              {eventsError && (
+                <DataLoadError
+                  message={eventsError}
+                  onRetry={() => setEventsReloadKey((current) => current + 1)}
+                  loading={eventsLoading}
+                />
+              )}
+              <CustomerTable events={events} loading={eventsLoading} error={eventsError} />
             </div>
           )}
         </div>

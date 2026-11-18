@@ -21,6 +21,23 @@ export type RcrMetricSummary = {
   rcr: number;
 };
 
+export type RcrCustomerDetail = {
+  name: string;
+  phone: string;
+  dealer: string;
+  segment: string;
+  category: string;
+  transactionCount: number;
+};
+
+export type RcrCustomerDetailFilters = {
+  month: string;
+  dealer: string;
+  segment: string;
+  category: string;
+  type: 'total' | 'repeat';
+};
+
 export function normalizePhone(value?: string | null): string {
   const raw = String(value ?? '').replace(/[^0-9]/g, '');
   if (!raw) return '';
@@ -28,6 +45,48 @@ export function normalizePhone(value?: string | null): string {
   if (raw.startsWith('62')) return raw.slice(2);
   if (raw.startsWith('0')) return raw.slice(1);
   return raw;
+}
+
+export function buildRcrCustomerDetailsFromRecords(
+  rows: RcrRow[],
+  filters: RcrCustomerDetailFilters,
+): RcrCustomerDetail[] {
+  const customers = new Map<string, RcrCustomerDetail>();
+
+  for (const row of rows) {
+    const date = row.date ?? row.tanggalFaktur ?? row.tglInvoice ?? '';
+    if (!date.startsWith(filters.month)) continue;
+
+    const dealer = row.dealer ?? row.dealerName ?? row.kodeDealer ?? 'Dealer Umum';
+    const segment = row.segment ?? row.customerSegment ?? 'Semua';
+    const category = row.category ?? row.serviceCategory ?? 'Service';
+    if (filters.dealer !== 'Semua' && dealer !== filters.dealer) continue;
+    if (filters.segment !== 'Semua' && segment !== filters.segment) continue;
+    if (filters.category !== 'Semua' && category !== filters.category) continue;
+
+    const sourcePhone = row.phone ?? row.noHp ?? '';
+    const phone = normalizePhone(sourcePhone);
+    if (!phone) continue;
+
+    const key = `${dealer}\u0000${segment}\u0000${category}\u0000${phone}`;
+    const customer = customers.get(key);
+    if (customer) {
+      customer.transactionCount += 1;
+    } else {
+      customers.set(key, {
+        name: row.customerName ?? row.name ?? 'Nama tidak tersedia',
+        phone: String(sourcePhone),
+        dealer,
+        segment,
+        category,
+        transactionCount: 1,
+      });
+    }
+  }
+
+  return Array.from(customers.values())
+    .filter((customer) => filters.type === 'total' || customer.transactionCount > 1)
+    .sort((a, b) => a.name.localeCompare(b.name, 'id'));
 }
 
 export function computeRcrMetrics(rows: RcrRow[], month: string): RcrMetricSummary {

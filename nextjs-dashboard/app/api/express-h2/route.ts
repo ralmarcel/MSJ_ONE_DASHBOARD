@@ -70,12 +70,9 @@ export async function GET(request: NextRequest) {
     });
   } catch (error) {
     console.error('Failed to load express H2 data', error);
-    return NextResponse.json({
-      rows: [],
-      totalLeads: 0,
-      terhubung: 0,
-      tidakTerhubung: 0,
-      eventAhass: 0,
-    });
+    return NextResponse.json(
+      { ok: false, message: 'Data Express H2 gagal dimuat.' },
+      { status: 500 },
+    );
   }
 }

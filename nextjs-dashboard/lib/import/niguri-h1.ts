@@ -19,6 +19,9 @@ export type NiguriH1Aggregate = {
   totalProspect: number;
   totalCustomerDeal: number;
   totalUnitSold: number;
+  totalHotProspect: number;
+  totalLowProspect: number;
+  totalNotDeal: number;
   sourceRows: number;
 };
 
@@ -152,10 +155,16 @@ export function aggregateNiguriProspectRows(
       totalProspect: 0,
       totalCustomerDeal: 0,
       totalUnitSold: 0,
+      totalHotProspect: 0,
+      totalLowProspect: 0,
+      totalNotDeal: 0,
       sourceRows: 0,
     };
     const normalizedStatus = item.status.trim().toLowerCase();
     const isDeal = normalizedStatus === 'deal spk indent' || normalizedStatus === 'deal spk non indent';
+    const isHotProspect = normalizedStatus.includes('hot prospect');
+    const isLowProspect = normalizedStatus.includes('low prospect');
+    const isNotDeal = normalizedStatus === 'no deal' || normalizedStatus === 'not deal';
     aggregate.totalDataSource += 1;
     aggregate.totalDataAnalysisResult += Number(Boolean(item.status));
     aggregate.totalDataFollowupPhone += Number(item.contactStatus !== 'workload');
@@ -166,6 +175,9 @@ export function aggregateNiguriProspectRows(
     aggregate.totalProspect += 1;
     aggregate.totalCustomerDeal += Number(isDeal);
     aggregate.totalUnitSold += Number(isDeal);
+    aggregate.totalHotProspect += Number(isHotProspect);
+    aggregate.totalLowProspect += Number(isLowProspect);
+    aggregate.totalNotDeal += Number(isNotDeal);
     aggregate.sourceRows += 1;
     aggregates.set(key, aggregate);
   }
@@ -188,6 +200,9 @@ export function aggregateNiguriProspectRows(
           totalProspect: 0,
           totalCustomerDeal: 0,
           totalUnitSold: 0,
+          totalHotProspect: 0,
+          totalLowProspect: 0,
+          totalNotDeal: 0,
           sourceRows: 0,
         });
       }

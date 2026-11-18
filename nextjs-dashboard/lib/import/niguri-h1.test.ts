@@ -27,6 +27,9 @@ test('aggregates DataProspek rows into monthly Niguri source snapshots', () => {
       totalProspect: 2,
       totalCustomerDeal: 1,
       totalUnitSold: 1,
+      totalHotProspect: 0,
+      totalLowProspect: 0,
+      totalNotDeal: 0,
       sourceRows: 2,
   });
   assert.deepEqual(result.aggregates.find((item) => item.month === '2026-09' && item.sourceCategory === NIGURI_H1_SOURCE_CHANNELS[1]), {
@@ -42,6 +45,9 @@ test('aggregates DataProspek rows into monthly Niguri source snapshots', () => {
       totalProspect: 0,
       totalCustomerDeal: 0,
       totalUnitSold: 0,
+      totalHotProspect: 0,
+      totalLowProspect: 0,
+      totalNotDeal: 0,
       sourceRows: 0,
   });
   assert.deepEqual(result.aggregates.find((item) => item.month === '2026-10' && item.sourceCategory === NIGURI_H1_SOURCE_CHANNELS[1]), {
@@ -57,6 +63,9 @@ test('aggregates DataProspek rows into monthly Niguri source snapshots', () => {
       totalProspect: 1,
       totalCustomerDeal: 0,
       totalUnitSold: 0,
+      totalHotProspect: 0,
+      totalLowProspect: 0,
+      totalNotDeal: 1,
       sourceRows: 1,
   });
   assert.equal(result.ignoredChannelRows, 1);
@@ -105,4 +114,17 @@ test('filters Contact Status values and counts only the two SPK deal statuses', 
   assert.equal(h2Others?.totalCustomerDeal, 1);
   assert.equal(h2Own?.callRejected, 1);
   assert.equal(h2Own?.totalCustomerDeal, 1);
+});
+
+test('aggregates H1 direct-touch prospect outcomes by their status', () => {
+  const result = aggregateNiguriProspectRows(headers, [
+    ['G-1', 'L-1', '2026-09-05', 'CRM Leads H1 - H1 (Hanya Beli)', 'CONTACTED', 'NO', 'Hot Prospect', '13864'],
+    ['G-2', 'L-2', '2026-09-05', 'CRM Leads H1 - H1 (Hanya Beli)', 'CONTACTED', 'NO', 'Low Prospect', '13864'],
+    ['G-3', 'L-3', '2026-09-05', 'CRM Leads H1 - H1 (Hanya Beli)', 'CONTACTED', 'NO', 'No Deal', '13864'],
+  ]);
+
+  const source = result.aggregates.find((item) => item.sourceCategory === NIGURI_H1_SOURCE_CHANNELS[0]);
+  assert.equal(source?.totalHotProspect, 1);
+  assert.equal(source?.totalLowProspect, 1);
+  assert.equal(source?.totalNotDeal, 1);
 });

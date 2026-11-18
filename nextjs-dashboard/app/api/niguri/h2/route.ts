@@ -14,17 +14,21 @@ function formatDateOnly(value: Date | string | null | undefined): string {
 export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
-    const selectedMonth = searchParams.get('month') ?? new Date().toISOString().slice(0, 7);
+    const requestedMonth = searchParams.get('month') ?? '';
+    const selectedMonth = /^\d{4}-(0[1-9]|1[0-2])$/.test(requestedMonth)
+      ? requestedMonth
+      : new Date().toISOString().slice(0, 7);
     const [year, month] = selectedMonth.split('-').map(Number);
-    const monthStart = new Date(year || new Date().getFullYear(), (month || 1) - 1, 1, 0, 0, 0, 0);
-    const monthEnd = new Date(monthStart.getFullYear(), monthStart.getMonth() + 1, 0, 23, 59, 59, 999);
+    const monthStart = new Date(Date.UTC(year, month - 1, 1));
+    const nextMonthStart = new Date(Date.UTC(year, month, 1));
 
-    const rows = await prisma.h2ServiceItem.findMany({
+    const [serviceItems, serviceVisits] = await Promise.all([
+      prisma.h2ServiceItem.findMany({
       where: {
         invoice: {
           invoiceDate: {
             gte: monthStart,
-            lte: monthEnd,
+            lt: nextMonthStart,
           },
         },
       },
@@ -39,10 +43,17 @@ export async function GET(request: NextRequest) {
         },
       },
       take: 200,
-    });
+      }),
+      prisma.h2ServiceVisit.findMany({
+        where: { serviceDate: { gte: monthStart, lt: nextMonthStart } },
+        include: { customer: true, vehicle: true },
+        orderBy: { serviceDate: 'desc' },
+        take: 200,
+      }),
+    ]);
 
-    return NextResponse.json({
-      rows: rows.map((row) => ({
+    const rows = [
+      ...serviceItems.map((row) => ({
         name: row.customer?.name ?? 'Customer tidak diketahui',
         phone: row.customer?.phone ?? '',
         motor: row.vehicle?.model ?? row.vehicle?.engineNumber ?? '-',
@@ -50,9 +61,22 @@ export async function GET(request: NextRequest) {
         progress: row.description || 'Belum Service',
         date: formatDateOnly(row.invoice.invoiceDate),
       })),
-    });
+      ...serviceVisits.map((visit) => ({
+        name: visit.customer?.name ?? visit.customerName ?? 'Customer tidak diketahui',
+        phone: visit.customer?.phone ?? visit.phone ?? '',
+        motor: visit.vehicle?.model ?? visit.vehicle?.engineNumber ?? visit.engineNumber ?? visit.plateNumber ?? '-',
+        contact: visit.customerId ? 'Terhubung' : 'Belum FU',
+        progress: visit.serviceType || visit.visitReason || 'Service tercatat',
+        date: formatDateOnly(visit.serviceDate),
+      })),
+    ].sort((left, right) => right.date.localeCompare(left.date)).slice(0, 200);
+
+    return NextResponse.json({ rows });
   } catch (error) {
     console.error('Failed to load Niguri H2 data', error);
-    return NextResponse.json({ rows: [] });
+    return NextResponse.json(
+      { ok: false, message: 'Data Niguri H2 gagal dimuat.' },
+      { status: 500 },
+    );
   }
 }

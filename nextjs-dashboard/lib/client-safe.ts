@@ -18,13 +18,17 @@ export async function safeFetchJson<T>(
 
     if (!response.ok) {
       const message = payload?.message || payload?.error || `Request gagal dengan status ${response.status}.`;
-      return { data: fallback, error: message, response };
+      return { data: null, error: message, response };
+    }
+
+    if (!hasJsonBody) {
+      return { data: null, error: 'Respons server tidak valid.', response };
     }
 
     return { data: (payload as T) ?? fallback, error: null, response };
   } catch (error) {
     return {
-      data: fallback,
+      data: null,
       error: getClientErrorMessage(error, 'Kesalahan jaringan atau server tidak merespons. Silakan coba lagi.'),
     };
   }

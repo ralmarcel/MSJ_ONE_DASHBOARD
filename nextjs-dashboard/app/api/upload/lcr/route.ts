@@ -201,6 +201,7 @@ export async function POST(request: NextRequest) {
         referenceFrame: item.frameNumber || null,
         isTreated: item.isTreated,
         treatmentStatus: item.treatmentStatus || null,
+        ...(item.invoiceDate ? { invoiceDate: item.invoiceDate } : {}),
       },
       create: {
         vehicleId: vehicle.id,
@@ -209,6 +210,7 @@ export async function POST(request: NextRequest) {
         referenceFrame: item.frameNumber || null,
         isTreated: item.isTreated,
         treatmentStatus: item.treatmentStatus || null,
+        invoiceDate: item.invoiceDate,
       },
     });
 

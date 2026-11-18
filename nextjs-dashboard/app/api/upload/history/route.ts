@@ -9,6 +9,7 @@ function getUploadType(entities: string[]): string {
   const types = new Set<string>();
   for (const entity of entities) {
     if (entity.startsWith('h1-')) types.add('H1');
+    else if (entity === 'h2-service-visit') types.add('H2');
     else if (entity.startsWith('h23-')) types.add('H2/H3');
     else if (entity === 'h3-activation') types.add('H3 Activate');
     else if (entity === 'prospect-lead') types.add('Prospek');
@@ -43,7 +44,14 @@ export async function GET() {
     const batches = await prisma.importBatch.findMany({
       orderBy: { uploadedAt: 'desc' },
       take: 50,
-      include: { rows: { select: { importedEntity: true, rawData: true } } },
+      include: {
+        _count: { select: { rows: true } },
+        rows: {
+          take: 1,
+          orderBy: { rowNumber: 'asc' },
+          select: { importedEntity: true, rawData: true },
+        },
+      },
     });
 
     return NextResponse.json({
@@ -51,7 +59,7 @@ export async function GET() {
         date: formatDateOnly(batch.uploadedAt),
         type: getUploadType(batch.rows.map((row) => row.importedEntity ?? '')),
         month: batch.rows.map((row) => getSourceMonth(row.rawData)).find(Boolean) ?? 'Tidak tercatat',
-        count: batch.rows.length,
+        count: batch._count.rows,
         status: getStatus(batch.status),
       })),
     });

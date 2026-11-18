@@ -23,6 +23,7 @@ export async function GET() {
           take: 1,
           include: { serviceItems: true, partItems: true },
         },
+        h2ServiceVisits: { orderBy: { serviceDate: 'desc' }, take: 1 },
         eventRegistrations: { orderBy: { eventDate: 'desc' }, take: 1 },
       },
     });
@@ -30,6 +31,7 @@ export async function GET() {
     const rows = customers.map((customer) => {
       const latestSale = customer.h1Sales[0];
       const latestInvoice = customer.h23Invoices[0];
+      const latestServiceVisit = customer.h2ServiceVisits[0];
       const latestEvent = customer.eventRegistrations[0];
       const latestTransaction = [
         latestSale && { date: latestSale.invoiceDate, source: 'H1 Penjualan' },
@@ -39,6 +41,7 @@ export async function GET() {
             ? 'H2 Service + H3 Sparepart'
             : latestInvoice.serviceItems.length > 0 ? 'H2 Service' : 'H3 Sparepart',
         },
+        latestServiceVisit && { date: latestServiceVisit.serviceDate, source: 'H2 Service' },
         latestEvent && { date: latestEvent.eventDate, source: 'AHASS Event' },
       ].filter((item) => item !== null).sort((left, right) => right.date.getTime() - left.date.getTime())[0];
       const latestDate = latestTransaction?.date ?? customer.createdAt;
@@ -46,7 +49,10 @@ export async function GET() {
       return {
         name: customer.name,
         phone: customer.phone ?? '',
-        engine: customer.vehicles[0]?.engineNumber ?? latestEvent?.engineNumber ?? '',
+        engine: customer.vehicles[0]?.engineNumber
+          ?? latestServiceVisit?.engineNumber
+          ?? latestEvent?.engineNumber
+          ?? '',
         source: latestTransaction?.source ?? 'Master Customer',
         date: formatDateOnly(latestDate),
       };
@@ -64,6 +70,9 @@ export async function GET() {
     });
   } catch (error) {
     console.error('Failed to load integrated customer data', error);
-    return NextResponse.json({ rows: [] }, { status: 200 });
+    return NextResponse.json(
+      { ok: false, message: 'Data konsumen terintegrasi gagal dimuat.' },
+      { status: 500 },
+    );
   }
 }

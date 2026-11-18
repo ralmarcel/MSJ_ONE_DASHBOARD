@@ -78,6 +78,7 @@ model Customer {
   name                  String
   normalizedName        String              @map("normalized_name")
   nik                   String?             @unique
+  taxIdentifier         String?             @map("tax_identifier")
   birthDate             DateTime?           @map("birth_date") @db.Date
   phone                 String?
   alternatePhone        String?             @map("alternate_phone")
@@ -94,12 +95,14 @@ model Customer {
   h3ActivationLeads     H3ActivationLead[]
   prospectLeads         ProspectLead[]
   h2FollowUps           H2FollowUp[]
+  h2ServiceVisits       H2ServiceVisit[]
   lcrFollowUps          LcrFollowUp[]
   birthdayFollowUps     BirthdayFollowUp[]
   eventRegistrations    EventRegistration[]
 
   @@index([normalizedName])
   @@index([phone])
+  @@index([taxIdentifier])
   @@map("customers")
 }
 
@@ -117,6 +120,7 @@ model Vehicle {
   h1Sales            H1Sale[]
   h23Invoices        H23Invoice[]
   h2ServiceItems     H2ServiceItem[]
+  h2ServiceVisits   H2ServiceVisit[]
   h3PartItems        H3PartItem[]
   repairOrders       RepairOrder[]
   lcrCampaignRecords LcrCampaignRecord[]
@@ -155,6 +159,7 @@ model ImportRow {
   importedEntityId String?          @map("imported_entity_id")
   batch            ImportBatch     @relation(fields: [batchId], references: [id], onDelete: Cascade)
   auditLogs        AuditLog[]
+  h2ServiceVisit   H2ServiceVisit?
 
   @@unique([batchId, sheetName, rowNumber])
   @@map("import_rows")
@@ -254,6 +259,40 @@ model H2ServiceItem {
 
   @@unique([invoiceId, itemNumber, transactionType])
   @@map("h2_service_items")
+}
+
+model H2ServiceVisit {
+  id                    String     @id @default(cuid())
+  sourceFingerprint     String     @unique @map("source_fingerprint")
+  importRowId           String?    @unique @map("import_row_id")
+  customerId            String?    @map("customer_id")
+  vehicleId             String?    @map("vehicle_id")
+  serviceDate           DateTime   @map("service_date") @db.Date
+  plateNumber           String?    @map("plate_number")
+  engineNumber          String?    @map("engine_number")
+  frameNumber           String?    @map("frame_number")
+  customerName          String?    @map("customer_name")
+  phone                 String?
+  alternatePhone        String?    @map("alternate_phone")
+  address               String?
+  village               String?
+  district              String?
+  city                  String?
+  serviceType           String?    @map("service_type")
+  quantity              Int?
+  visitReason           String?    @map("visit_reason")
+  personBringing        String?    @map("person_bringing")
+  relationshipToOwner  String?    @map("relationship_to_owner")
+  sellerDealerName      String?    @map("seller_dealer_name")
+  email                 String?
+  customer              Customer? @relation(fields: [customerId], references: [id])
+  vehicle               Vehicle?  @relation(fields: [vehicleId], references: [id])
+  importRow             ImportRow? @relation(fields: [importRowId], references: [id], onDelete: SetNull)
+
+  @@index([serviceDate])
+  @@index([customerId, serviceDate])
+  @@index([vehicleId, serviceDate])
+  @@map("h2_service_visits")
 }
 
 model H3PartItem {
@@ -371,6 +410,10 @@ model NiguriH1Snapshot {
   totalProspect           Int      @map("total_prospect")
   totalCustomerDeal       Int      @map("total_customer_deal")
   totalUnitSold           Int      @map("total_unit_sold")
+  totalHotProspect        Int      @default(0) @map("total_hot_prospect")
+  totalLowProspect        Int      @default(0) @map("total_low_prospect")
+  totalNotDeal            Int      @default(0) @map("total_not_deal")
+  statusMetricsAvailable  Boolean  @default(false) @map("status_metrics_available")
   dealer                  Dealer   @relation(fields: [dealerId], references: [id])
 
   @@unique([dealerId, month, sourceCategory])

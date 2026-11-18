@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { buildLcrHeaderMap, normalizeLcrRow } from './lcr.ts';
+import { buildLcrHeaderMap, normalizeLcrInvoiceDate, normalizeLcrRow } from './lcr.ts';
 
 test('buildLcrHeaderMap maps LCR fields to canonical names', () => {
   const map = buildLcrHeaderMap([
@@ -37,4 +37,19 @@ test('normalizeLcrRow retains engine and treatment fields for LCR matching', () 
   assert.equal(row.ring, 'SULUT');
   assert.equal(row.isTreated, true);
   assert.equal(row.treatmentStatus, 'Sudah LCR');
+});
+
+test('normalizeLcrRow reads the treatment status from the workbook header', () => {
+  const row = normalizeLcrRow({
+    'Sudah dilakukan Pengerjaan (Treatment/penggantian)': 'Sudah LCR',
+  });
+
+  assert.equal(row.isTreated, true);
+  assert.equal(row.treatmentStatus, 'Sudah LCR');
+});
+
+test('normalizeLcrRow parses the LCR invoice date from Excel values', () => {
+  const date = normalizeLcrInvoiceDate('44543');
+
+  assert.equal(date?.toISOString().slice(0, 10), '2021-12-13');
 });

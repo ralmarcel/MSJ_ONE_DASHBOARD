@@ -1,7 +1,8 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { CrmShell, useCrmToast } from '@/component/layout/crm-shell';
+import { DataLoadError } from '@/component/layout/data-load-error';
 
 type UserRecord = {
   id: string;
@@ -30,7 +31,7 @@ export function AdminView() {
   const [resetDialogOpen, setResetDialogOpen] = useState(false);
   const [resetConfirmation, setResetConfirmation] = useState('');
 
-  const refreshUsers = async () => {
+  const refreshUsers = useCallback(async () => {
     try {
       const response = await fetch('/api/admin/users', { credentials: 'include' });
       const result = await response.json();
@@ -41,9 +42,9 @@ export function AdminView() {
     } catch (loadError) {
       setError((loadError as Error).message || 'Gagal memuat daftar akun.');
     }
-  };
+  }, []);
 
-  const refreshDealers = async () => {
+  const refreshDealers = useCallback(async () => {
     try {
       const response = await fetch('/api/admin/dealers', { credentials: 'include', cache: 'no-store' });
       const result = await response.json();
@@ -52,9 +53,9 @@ export function AdminView() {
     } catch (loadError) {
       setError((loadError as Error).message || 'Gagal memuat master dealer.');
     }
-  };
+  }, []);
 
-  const refreshMe = async () => {
+  const refreshMe = useCallback(async () => {
     try {
       const response = await fetch('/api/admin/me', { credentials: 'include' });
       const result = await response.json();
@@ -62,24 +63,25 @@ export function AdminView() {
         throw new Error(result.message || 'Gagal memuat profil Anda.');
       }
       setMe(result.user);
-    } catch {
+    } catch (loadError) {
       setMe(null);
+      setError((loadError as Error).message || 'Gagal memuat profil Anda.');
     }
-  };
+  }, []);
+
+  const refreshAll = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    try {
+      await Promise.all([refreshMe(), refreshUsers(), refreshDealers()]);
+    } finally {
+      setLoading(false);
+    }
+  }, [refreshDealers, refreshMe, refreshUsers]);
 
   useEffect(() => {
-    const load = async () => {
-      setLoading(true);
-      setError('');
-      try {
-        await Promise.all([refreshMe(), refreshUsers(), refreshDealers()]);
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    void load();
-  }, []);
+    void refreshAll();
+  }, [refreshAll]);
 
   const handleCreateUser = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -209,7 +211,7 @@ export function AdminView() {
         </div>
 
         {notice && <div className="alert success">{notice}</div>}
-        {error && <div className="alert error">{error}</div>}
+        {error && <DataLoadError message={error} onRetry={() => { void refreshAll(); }} loading={loading} />}
 
         <div className="card" style={{ marginBottom: '16px' }}>
           <h3><i className="fas fa-user-shield" aria-hidden="true" /> Profil Aktif</h3>
@@ -312,7 +314,7 @@ export function AdminView() {
             </button>
           </form>
           {dealers.length === 0 ? (
-            <div className="kpi-hint">Belum ada dealer di master.</div>
+            <div className="kpi-hint">{error ? 'Data master dealer tidak dapat dimuat.' : 'Belum ada dealer di master.'}</div>
           ) : (
             <div className="table-wrap">
               <table>
@@ -341,7 +343,7 @@ export function AdminView() {
           {loading ? (
             <div className="kpi-hint">Memuat daftar akun...</div>
           ) : users.length === 0 ? (
-            <div className="kpi-hint">Belum ada akun yang dibuat.</div>
+            <div className="kpi-hint">{error ? 'Daftar akun tidak dapat dimuat.' : 'Belum ada akun yang dibuat.'}</div>
           ) : (
             <div className="table-wrap">
               <table>

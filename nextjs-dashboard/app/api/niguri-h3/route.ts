@@ -26,6 +26,16 @@ function getWitaMonthRange(value: string) {
   return { start, end };
 }
 
+function getWitaMonth(value: Date | string): string {
+  const date = value instanceof Date ? value : new Date(value);
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Makassar',
+    year: 'numeric',
+    month: '2-digit',
+  }).formatToParts(date);
+  return `${parts.find((part) => part.type === 'year')?.value}-${parts.find((part) => part.type === 'month')?.value}`;
+}
+
 export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
@@ -38,8 +48,11 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ ok: false, message: 'Format bulan harus YYYY-MM.' }, { status: 400 });
     }
     const { start: monthStart, end: monthEnd } = getWitaMonthRange(selectedMonth);
+    const year = selectedMonth.slice(0, 4);
+    const { start: priorTwoMonthStart } = getWitaMonthRange(`${Number(year) - 1}-11`);
+    const { end: yearEnd } = getWitaMonthRange(`${year}-12`);
 
-    const [leads, partItems, h23InvoiceCount] = await Promise.all([
+    const [leads, partItems, h23InvoiceCount, annualLeads, annualPartItems] = await Promise.all([
       prisma.h3ActivationLead.findMany({
         where: { uploadedAt: { gte: monthStart, lt: monthEnd } },
         include: { customer: true, contactStatusLov: true, notDealReasonLov: true },
@@ -50,6 +63,14 @@ export async function GET(request: NextRequest) {
         select: { quantity: true, grossAmount: true, customerId: true, invoice: { select: { customerId: true } } },
       }),
       prisma.h23Invoice.count(),
+      prisma.h3ActivationLead.findMany({
+        where: { uploadedAt: { gte: priorTwoMonthStart, lt: yearEnd } },
+        include: { contactStatusLov: true },
+      }),
+      prisma.h3PartItem.findMany({
+        where: { invoice: { invoiceDate: { gte: priorTwoMonthStart, lt: yearEnd } } },
+        select: { quantity: true, grossAmount: true, customerId: true, invoice: { select: { customerId: true, invoiceDate: true } } },
+      }),
     ]);
 
     const phoneNumbers = [...new Set(leads
@@ -90,6 +111,97 @@ export async function GET(request: NextRequest) {
       pipelineData[key].partRevenue += Number(item.grossAmount);
     }
 
+    const monthlyPipelineData = new Map<string, Record<(typeof pipelineKeys)[number], {
+      leads: number;
+      connected: number;
+      unreachable: number;
+      rejected: number;
+      workload: number;
+      deals: number;
+      hot: number;
+      low: number;
+      notDeal: number;
+      partQuantity: number;
+      partRevenue: number;
+    }>>();
+    const getMonthPipelines = (month: string) => {
+      let pipelines = monthlyPipelineData.get(month);
+      if (!pipelines) {
+        pipelines = Object.fromEntries(pipelineKeys.map((key) => [key, {
+          leads: 0, connected: 0, unreachable: 0, rejected: 0, workload: 0,
+          deals: 0, hot: 0, low: 0, notDeal: 0, partQuantity: 0, partRevenue: 0,
+        }])) as Record<(typeof pipelineKeys)[number], {
+          leads: number;
+          connected: number;
+          unreachable: number;
+          rejected: number;
+          workload: number;
+          deals: number;
+          hot: number;
+          low: number;
+          notDeal: number;
+          partQuantity: number;
+          partRevenue: number;
+        }>;
+        monthlyPipelineData.set(month, pipelines);
+      }
+      return pipelines;
+    };
+    const customerPipelineHistory = new Map<string, Array<{ month: string; pipeline: (typeof pipelineKeys)[number] }>>();
+    for (const lead of annualLeads) {
+      const month = getWitaMonth(lead.uploadedAt);
+      const key = pipelineKeys.find((pipeline) => lead.sourceData.toLowerCase().replace(/\s+/g, ' ').trim() === pipeline);
+      if (!key) continue;
+      const stats = getMonthPipelines(month)[key];
+      const status = (lead.prospectStatus ?? lead.progressStatus ?? '').trim().toLowerCase();
+      const contact = (lead.contactStatusLov?.value ?? lead.contactLabel ?? '').trim().toLowerCase();
+      stats.leads += 1;
+      stats.connected += Number(contact.includes('terhubung'));
+      stats.unreachable += Number(contact.includes('unreachable'));
+      stats.rejected += Number(contact.includes('rejected'));
+      stats.workload += Number(!contact || contact.includes('belum') || contact.includes('(blank'));
+      stats.deals += Number(status === 'deal');
+      stats.hot += Number(status.includes('hot'));
+      stats.low += Number(status.includes('low'));
+      stats.notDeal += Number(status === 'no deal' || status.includes('not deal') || Boolean(lead.notDealReasonLovId));
+      if (lead.customerId) {
+        const history = customerPipelineHistory.get(lead.customerId) ?? [];
+        history.push({ month, pipeline: key });
+        customerPipelineHistory.set(lead.customerId, history);
+      }
+    }
+    for (const history of customerPipelineHistory.values()) {
+      history.sort((left, right) => left.month.localeCompare(right.month));
+    }
+    for (const item of annualPartItems) {
+      const month = getWitaMonth(item.invoice.invoiceDate);
+      const customerId = item.customerId ?? item.invoice.customerId;
+      const history = customerId ? customerPipelineHistory.get(customerId) : undefined;
+      let key: (typeof pipelineKeys)[number] | undefined;
+      if (history) {
+        for (let index = history.length - 1; index >= 0; index -= 1) {
+          if (history[index].month <= month) {
+            key = history[index].pipeline;
+            break;
+          }
+        }
+      }
+      if (!key) continue;
+      const stats = getMonthPipelines(month)[key];
+      stats.partQuantity += item.quantity;
+      stats.partRevenue += Number(item.grossAmount);
+    }
+    const monthlyPipelines = Array.from({ length: 14 }, (_, index) => {
+      const monthDate = new Date(Date.UTC(Number(year), index - 2, 1));
+      const month = `${monthDate.getUTCFullYear()}-${String(monthDate.getUTCMonth() + 1).padStart(2, '0')}`;
+      const data = getMonthPipelines(month);
+      return {
+        month,
+        h1ToH3: data['h1 to h3'],
+        h2ToH3: data['h2 to h3'],
+      };
+    });
+
     const rows = leads.map((lead) => {
       const name = lead.customer?.name ?? 'Customer tidak diketahui';
       const phone = lead.customer?.phone ?? '';
@@ -127,6 +239,7 @@ export async function GET(request: NextRequest) {
         h1ToH3: pipelineData['h1 to h3'],
         h2ToH3: pipelineData['h2 to h3'],
       },
+      monthlyPipelines,
     });
   } catch (error) {
     console.error('Failed to load Niguri H3 activation data', error);

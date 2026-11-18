@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import { CrmShell } from '@/component/layout/crm-shell';
+import { DataLoadError } from '@/component/layout/data-load-error';
 import { downloadCsvFile } from '@/lib/crm-data';
 import type { H2Record } from '@/lib/definitions';
 
@@ -59,6 +60,7 @@ export function ExpressH2View() {
   const [eventAhass, setEventAhass] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     const now = new Date();
@@ -87,10 +89,6 @@ export function ExpressH2View() {
         setEventAhass(Number(payload.eventAhass ?? 0));
       } catch (loadError) {
         if (active) {
-          setFuList([]);
-          setTotalLeads(0);
-          setTerhubung(0);
-          setEventAhass(0);
           setError(loadError instanceof Error ? loadError.message : 'Data Express H2 gagal dimuat.');
         }
       } finally {
@@ -102,7 +100,7 @@ export function ExpressH2View() {
     return () => {
       active = false;
     };
-  }, [selectedMonth]);
+  }, [selectedMonth, reloadKey]);
 
   const tidakTerhubung = totalLeads - terhubung;
   const pctConnect = totalLeads > 0 ? ((terhubung / totalLeads) * 100).toFixed(1) : '0';
@@ -166,7 +164,13 @@ export function ExpressH2View() {
           <StatCard label="Contribution Rate (Event AHASS vs DB)" value={Number(pctOverall)} icon="fa-percent" tone="orange" />
         </div>
 
-        {error && <div className="kpi-hint error"><i className="fas fa-exclamation-triangle" aria-hidden="true" /> {error}</div>}
+        {error && (
+          <DataLoadError
+            message={error}
+            onRetry={() => setReloadKey((current) => current + 1)}
+            loading={loading}
+          />
+        )}
 
         <div className="row-2col" style={{ marginTop: '16px' }}>
           <SectionCard title="Status Kontak">
@@ -249,7 +253,7 @@ export function ExpressH2View() {
                 )) : (
                   <tr>
                     <td colSpan={6} style={{ textAlign: 'center', padding: '24px', color: 'var(--text-secondary)' }}>
-                      Tidak ada data follow-up pada bulan ini.
+                      {error ? 'Data follow-up tidak dapat dimuat.' : 'Tidak ada data follow-up pada bulan ini.'}
                     </td>
                   </tr>
                 )}

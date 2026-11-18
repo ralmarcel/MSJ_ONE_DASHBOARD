@@ -2,6 +2,7 @@
 
 import React, { useState, useMemo, useEffect } from 'react';
 import { CrmShell, useCrmToast } from '@/component/layout/crm-shell';
+import { DataLoadError } from '@/component/layout/data-load-error';
 import { copySpreadsheetToClipboard, downloadCsvFile } from '@/lib/crm-data';
 import type { H3ActivateRecord } from '@/lib/definitions';
 
@@ -107,6 +108,7 @@ export function NiguriView() {
   const [matrixRows, setMatrixRows] = useState(initialMatrixRows);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
+  const [reloadKey, setReloadKey] = useState(0);
   const pageSize = 10;
 
   useEffect(() => {
@@ -167,7 +169,7 @@ export function NiguriView() {
 
     load();
     return () => { active = false; };
-  }, [selectedMonth]);
+  }, [selectedMonth, reloadKey]);
 
   const pctConnect = totalAct > 0 ? ((terhubungCount / totalAct) * 100).toFixed(0) : '0';
   const pctDeal = totalAct > 0 ? ((dealCount / totalAct) * 100).toFixed(0) : '0';
@@ -232,7 +234,13 @@ export function NiguriView() {
           <h2>Niguri H3</h2>
           <p>Analisis prospek activation dan penjualan part H3, termasuk pencocokan nama atau nomor HP dengan pelanggan H23.</p>
         </div>
-        {loadError && <div className="alert error" role="alert" style={{ marginBottom: '16px' }}>{loadError}</div>}
+        {loadError && (
+          <DataLoadError
+            message={loadError}
+            onRetry={() => setReloadKey((current) => current + 1)}
+            loading={loading}
+          />
+        )}
 
         <div className="filter-bar">
           <label htmlFor="niguriMonthFilter">

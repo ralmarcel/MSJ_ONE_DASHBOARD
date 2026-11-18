@@ -135,6 +135,10 @@ async function importProspectWorkbook(file: File, dealer: { id: string; name: st
         totalProspect: item.totalProspect,
         totalCustomerDeal: item.totalCustomerDeal,
         totalUnitSold: item.totalUnitSold,
+        totalHotProspect: item.totalHotProspect,
+        totalLowProspect: item.totalLowProspect,
+        totalNotDeal: item.totalNotDeal,
+        statusMetricsAvailable: true,
       };
       const snapshot = await tx.niguriH1Snapshot.upsert({
         where: {
@@ -189,7 +193,10 @@ export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
     const dealerName = searchParams.get('dealer');
-    const { start, end } = getMonthRange(searchParams.get('month'));
+    const requestedMonth = searchParams.get('month');
+    if (requestedMonth && !validMonth(requestedMonth)) {
+      return NextResponse.json({ ok: false, message: 'Format bulan harus YYYY-MM.' }, { status: 400 });
+    }
 
     const dealer = dealerName
       ? await prisma.dealer.findFirst({ where: { name: dealerName }, select: { id: true } })
@@ -197,6 +204,9 @@ export async function GET(request: NextRequest) {
 
     if (!dealer) {
       return NextResponse.json({
+        month: null,
+        months: [],
+        historyBreakdown: [],
         totalDataSource: 0,
         totalDataAnalysisResult: 0,
         totalDataFollowupPhone: 0,
@@ -207,16 +217,40 @@ export async function GET(request: NextRequest) {
         totalProspect: 0,
         totalCustomerDeal: 0,
         totalUnitSold: 0,
+        totalHotProspect: 0,
+        totalLowProspect: 0,
+        totalNotDeal: 0,
+        statusMetricsAvailable: false,
         sourceBreakdown: [],
         hasSnapshot: false,
       });
     }
 
-    const snapshots = await prisma.niguriH1Snapshot.findMany({
-      where: { dealerId: dealer.id, month: { gte: start, lt: end } },
+    const availableSnapshots = await prisma.niguriH1Snapshot.findMany({
+      where: { dealerId: dealer.id },
+      select: { month: true },
+      distinct: ['month'],
+      orderBy: { month: 'desc' },
     });
+    const months = availableSnapshots.map((snapshot) => snapshot.month.toISOString().slice(0, 7));
+    const month = requestedMonth ?? months[0] ?? null;
+    const { start, end } = getMonthRange(month);
+    const allSnapshots = await prisma.niguriH1Snapshot.findMany({
+      where: { dealerId: dealer.id },
+    });
+    const snapshots = allSnapshots.filter((snapshot) => snapshot.month >= start && snapshot.month < end);
 
     return NextResponse.json({
+      month,
+      months,
+      historyBreakdown: allSnapshots.map((snapshot) => ({
+        month: snapshot.month.toISOString().slice(0, 7),
+        sourceCategory: snapshot.sourceCategory,
+        totalProspect: snapshot.totalProspect,
+        totalDataSource: snapshot.totalDataSource,
+        totalDataAnalysisResult: snapshot.totalDataAnalysisResult,
+        callWorkload: snapshot.callWorkload,
+      })),
       totalDataSource: snapshots.reduce((total, row) => total + row.totalDataSource, 0),
       totalDataAnalysisResult: snapshots.reduce((total, row) => total + row.totalDataAnalysisResult, 0),
       totalDataFollowupPhone: snapshots.reduce((total, row) => total + row.totalDataFollowupPhone, 0),
@@ -227,6 +261,9 @@ export async function GET(request: NextRequest) {
       totalProspect: snapshots.reduce((total, row) => total + row.totalProspect, 0),
       totalCustomerDeal: snapshots.reduce((total, row) => total + row.totalCustomerDeal, 0),
       totalUnitSold: snapshots.reduce((total, row) => total + row.totalUnitSold, 0),
+      totalHotProspect: snapshots.reduce((total, row) => total + row.totalHotProspect, 0),
+      totalLowProspect: snapshots.reduce((total, row) => total + row.totalLowProspect, 0),
+      totalNotDeal: snapshots.reduce((total, row) => total + row.totalNotDeal, 0),
       sourceBreakdown: NIGURI_H1_SOURCE_CHANNELS.map((sourceCategory) => {
         const rows = snapshots.filter((row) => row.sourceCategory === sourceCategory);
         return {
@@ -241,6 +278,10 @@ export async function GET(request: NextRequest) {
           totalProspect: rows.reduce((total, row) => total + row.totalProspect, 0),
           totalCustomerDeal: rows.reduce((total, row) => total + row.totalCustomerDeal, 0),
           totalUnitSold: rows.reduce((total, row) => total + row.totalUnitSold, 0),
+          totalHotProspect: rows.reduce((total, row) => total + row.totalHotProspect, 0),
+          totalLowProspect: rows.reduce((total, row) => total + row.totalLowProspect, 0),
+          totalNotDeal: rows.reduce((total, row) => total + row.totalNotDeal, 0),
+          statusMetricsAvailable: rows.some((row) => row.statusMetricsAvailable),
           hasSnapshot: rows.length > 0,
         };
       }),
@@ -365,6 +406,10 @@ export async function POST(request: NextRequest) {
         totalProspect: row.totalProspect!,
         totalCustomerDeal: row.totalCustomerDeal!,
         totalUnitSold: row.totalUnitSold!,
+        totalHotProspect: 0,
+        totalLowProspect: 0,
+        totalNotDeal: 0,
+        statusMetricsAvailable: false,
       };
       const snapshot = await prisma.niguriH1Snapshot.upsert({
         where: {

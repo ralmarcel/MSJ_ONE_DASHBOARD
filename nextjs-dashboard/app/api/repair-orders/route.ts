@@ -51,25 +51,53 @@ const modeLabels: Record<MatchMode, string> = {
   phone: 'Nomor Telepon',
 };
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
-    const importRows = await prisma.importRow.findMany({
-      where: { importedEntity: 'h1-sale', importedEntityId: { not: null } },
-      select: {
-        importedEntityId: true,
-        rawData: true,
-        batch: { select: { fileName: true, uploadedAt: true } },
-      },
-    });
+    const { searchParams } = new URL(request.url);
+    const requestedMonth = searchParams.get('month') ?? 'all';
+    if (requestedMonth !== 'all' && !/^\d{4}-(0[1-9]|1[0-2])$/.test(requestedMonth)) {
+      return NextResponse.json({ ok: false, message: 'Format bulan harus YYYY-MM.' }, { status: 400 });
+    }
+
+    const monthRange = requestedMonth === 'all'
+      ? undefined
+      : (() => {
+        const [year, month] = requestedMonth.split('-').map(Number);
+        return { invoiceDate: { gte: new Date(Date.UTC(year, month - 1, 1)), lt: new Date(Date.UTC(year, month, 1)) } };
+      })();
+    const [monthRows, sales] = await Promise.all([
+      prisma.h1Sale.findMany({ select: { invoiceDate: true } }),
+      prisma.h1Sale.findMany({
+        where: monthRange,
+        select: {
+          id: true,
+          sourceNo: true,
+          invoiceDate: true,
+          paymentType: true,
+          status: true,
+          customer: { select: { name: true, nik: true, phone: true } },
+          vehicle: { select: { engineNumber: true, frameNumber: true } },
+          dealer: { select: { name: true, code: true } },
+        },
+        orderBy: { invoiceDate: 'desc' },
+      }),
+    ]);
+    const months = [...new Set(monthRows.map((sale) => {
+      const year = sale.invoiceDate.getUTCFullYear();
+      const month = String(sale.invoiceDate.getUTCMonth() + 1).padStart(2, '0');
+      return `${year}-${month}`;
+    }))].sort().reverse();
+    const importRows = sales.length > 0
+      ? await prisma.importRow.findMany({
+        where: { importedEntity: 'h1-sale', importedEntityId: { in: sales.map((sale) => sale.id) } },
+        select: {
+          importedEntityId: true,
+          rawData: true,
+          batch: { select: { fileName: true, uploadedAt: true } },
+        },
+      })
+      : [];
     const rawBySaleId = new Map(importRows.map((row) => [row.importedEntityId as string, row]));
-    const sales = await prisma.h1Sale.findMany({
-      include: {
-        customer: true,
-        vehicle: true,
-        dealer: true,
-      },
-      orderBy: { invoiceDate: 'desc' },
-    });
 
     const modes = (['name', 'nik', 'kk', 'phone'] as MatchMode[]).map((mode) => {
       const groups = new Map<string, typeof sales>();
@@ -100,6 +128,7 @@ export async function GET() {
               kk: getRawField(rawBySaleId.get(first.id)?.rawData, ['KK', 'No KK', 'Nomor KK', 'No. KK', 'Kartu Keluarga']),
               phone: first.customer.phone ?? '',
               occurrences: group.length,
+              saleIds: group.map((sale) => sale.id),
               firstDate: formatDateOnly(group[group.length - 1].invoiceDate),
               lastDate: formatDateOnly(group[0].invoiceDate),
               rows: group.map((sale) => ({
@@ -118,11 +147,32 @@ export async function GET() {
       };
     });
 
+    const allGroups = new Map<string, (typeof modes)[number]['groups'][number]>();
+    for (const mode of modes) {
+      for (const group of mode.groups) {
+        const key = [...group.saleIds].sort().join(':');
+        const existing = allGroups.get(key);
+        if (existing) {
+          existing.matchMode = `${existing.matchMode}, ${group.matchMode}`;
+          existing.matchValue = [...new Set([existing.matchValue, group.matchValue])].join(' / ');
+        } else {
+          allGroups.set(key, { ...group, id: `all-${key}` });
+        }
+      }
+    }
+
     return NextResponse.json({
-      modes,
+      months,
+      modes: [
+        { mode: 'all', label: 'All R.O', groups: [...allGroups.values()] },
+        ...modes,
+      ],
     });
   } catch (error) {
     console.error('Failed to load repair orders', error);
-    return NextResponse.json({ rows: [] }, { status: 200 });
+    return NextResponse.json(
+      { ok: false, message: 'Data Repair Order gagal dimuat.' },
+      { status: 500 },
+    );
   }
 }
