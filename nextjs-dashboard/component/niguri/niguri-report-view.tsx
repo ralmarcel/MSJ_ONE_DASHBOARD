@@ -151,16 +151,23 @@ function buildH1Rows(data: H1ReportData, monthLabel: string): SpreadsheetCell[][
     const source = data.sourceBreakdown.find((item) => item.sourceCategory === sourceCategory);
     return value(source?.hasSnapshot ? source[key] : data.hasSnapshot ? 0 : '—', 8);
   });
-  const unavailableByGroup = NIGURI_H1_SOURCE_CHANNELS.map(() => value('—', 8));
+  // Attention by SMS is intentionally left empty.
+  const emptyByGroup = NIGURI_H1_SOURCE_CHANNELS.map(() => value('', 8));
   const historyFor = (sourceCategory: string, offset: number) => {
     const month = monthShift(data.month, offset);
     return month ? data.historyBreakdown.find((item) => item.month === month && item.sourceCategory === sourceCategory) : undefined;
   };
-  const periodProspects = (sourceCategory: string, offsets: number[]) => offsets.map((offset) => {
-    const previous = historyFor(sourceCategory, offset);
-    const current = offset === 0 ? data.sourceBreakdown.find((item) => item.sourceCategory === sourceCategory) : undefined;
-    return value(previous?.totalProspect ?? (current?.hasSnapshot ? current.totalProspect : '—'), 2);
-  });
+  const sourceFor = (sourceCategory: string) => data.sourceBreakdown.find((item) => item.sourceCategory === sourceCategory);
+  // Prospect (M) = Status "Overdue". (M-2) and (M-1) are always shown as "-".
+  const currentProspect = (sourceCategory: string) => {
+    const source = sourceFor(sourceCategory);
+    return source?.hasSnapshot ? source.totalProspect : data.hasSnapshot ? 0 : '-';
+  };
+  // Not Prospect = Status "No Deal" (same number as Not Deal).
+  const notProspect = (sourceCategory: string) => {
+    const source = sourceFor(sourceCategory);
+    return source?.statusMetricsAvailable ? source.totalNotDeal : '-';
+  };
   const percentage = (amount: number | string, total: number) => (
     typeof amount === 'number' && total > 0 ? `${((amount / total) * 100).toFixed(1)}%` : '—'
   );
@@ -168,11 +175,9 @@ function buildH1Rows(data: H1ReportData, monthLabel: string): SpreadsheetCell[][
     const previous = historyFor(sourceCategory, -1);
     return value(previous?.callWorkload ?? '—', 8);
   });
-  const periodProspectCells = NIGURI_H1_SOURCE_CHANNELS.flatMap((sourceCategory) => {
-    const source = data.sourceBreakdown.find((item) => item.sourceCategory === sourceCategory);
-    const values = periodProspects(sourceCategory, [-2, -1, 0]);
-    return [...values, value(source?.hasSnapshot ? Math.max(0, source.totalDataSource - source.totalProspect) : '—', 2)];
-  });
+  const periodProspectCells = NIGURI_H1_SOURCE_CHANNELS.flatMap((sourceCategory) => [
+    value('-', 2), value('-', 2), value(currentProspect(sourceCategory), 2), value(notProspect(sourceCategory), 2),
+  ]);
   const contactStatusLabels = NIGURI_H1_SOURCE_CHANNELS.flatMap(() => [
     value('Contacted', 2), value('Not Contacted', 6),
   ]);
@@ -193,7 +198,7 @@ function buildH1Rows(data: H1ReportData, monthLabel: string): SpreadsheetCell[][
     ));
   });
   const attentionLabels = NIGURI_H1_SOURCE_CHANNELS.flatMap(() => [value('Sent', 4), value('Failed', 4)]);
-  const attentionValues = NIGURI_H1_SOURCE_CHANNELS.flatMap(() => [value('—', 4), value('—', 4)]);
+  const attentionValues = NIGURI_H1_SOURCE_CHANNELS.flatMap(() => [value('', 4), value('', 4)]);
   const customerResultLabels = NIGURI_H1_SOURCE_CHANNELS.flatMap(() => [
     value('Deal', 2), value('Hot Prospect', 2), value('Low Prospect', 2), value('Not Deal', 2),
   ]);
@@ -216,53 +221,17 @@ function buildH1Rows(data: H1ReportData, monthLabel: string): SpreadsheetCell[][
       source?.statusMetricsAvailable ? source.totalNotDeal : '—',
     ]).map((amount) => value(source?.statusMetricsAvailable ? percentage(amount, total) : '—', 2));
   });
-  const customerRollups = NIGURI_H1_SOURCE_CHANNELS.flatMap((sourceCategory) => {
-    const source = data.sourceBreakdown.find((item) => item.sourceCategory === sourceCategory);
-    const months = [-2, -1, 0].map((offset) => historyFor(sourceCategory, offset));
-    const total = months.some((item) => !item)
-      ? '—'
-      : months.reduce((sum, item) => sum + (item?.totalProspect ?? 0), 0);
-    const notProspect = source?.hasSnapshot ? Math.max(0, source.totalDataSource - source.totalProspect) : '—';
-    return [value(total, 6), value(notProspect, 2)];
-  });
-  const unitSoldLabels = NIGURI_H1_SOURCE_CHANNELS.flatMap(() => [value('Deal', 2), { ...blank(6), className: 'black-cell' }]);
-  const unitSoldCounts = NIGURI_H1_SOURCE_CHANNELS.flatMap((sourceCategory) => {
-    const source = data.sourceBreakdown.find((item) => item.sourceCategory === sourceCategory);
-    return [
-      value(source?.hasSnapshot ? source.totalUnitSold : data.hasSnapshot ? 0 : '—', 2),
-      { ...blank(6), className: 'black-cell' },
-    ];
-  });
-  const unitSoldPercentLabels = NIGURI_H1_SOURCE_CHANNELS.flatMap(() => [value('%', 2), { ...blank(6), className: 'black-cell' }]);
-  const unitSoldPercentages = NIGURI_H1_SOURCE_CHANNELS.flatMap((sourceCategory) => {
-    const source = data.sourceBreakdown.find((item) => item.sourceCategory === sourceCategory);
-    const count = source?.hasSnapshot ? source.totalUnitSold : data.hasSnapshot ? 0 : '—';
-    return [
-      value(percentage(count, source?.totalDataSource ?? 0), 2),
-      { ...blank(6), className: 'black-cell' },
-    ];
-  });
-  const trackingPendingLabels = NIGURI_H1_SOURCE_CHANNELS.flatMap(() => [
-    value('(M-2)', 2), value('(M-1)', 2), value('(M)', 2), { ...blank(2), className: 'black-cell' },
+  // Total Prospect only uses (M) because (M-2) and (M-1) are "-".
+  const customerRollups = NIGURI_H1_SOURCE_CHANNELS.flatMap((sourceCategory) => [
+    value(currentProspect(sourceCategory), 6), value(notProspect(sourceCategory), 2),
   ]);
-  const trackingPendingValues = NIGURI_H1_SOURCE_CHANNELS.flatMap((sourceCategory) => {
-    const source = data.sourceBreakdown.find((item) => item.sourceCategory === sourceCategory);
-    const periods = [-2, -1, 0].map((offset) => {
-      const history = historyFor(sourceCategory, offset);
-      if (history) return Math.max(0, history.totalDataSource - history.totalDataAnalysisResult);
-      return offset === 0 && source?.hasSnapshot
-        ? Math.max(0, source.totalDataSource - source.totalDataAnalysisResult)
-        : '—';
-    });
-    return [...periods.map((pending) => value(pending, 2)), { ...blank(2), className: 'black-cell' }];
-  });
   const rows: SpreadsheetCell[][] = [h1Month(monthLabel), h1GroupHeader()];
   rows.push(h1MetricRows('Total Data Source ', sourceValues('totalDataSource')));
-  rows.push(h1MetricRows('Analysis By', NIGURI_H1_SOURCE_CHANNELS.map(() => value('', 8))));
-  rows.push(h1MetricRows('Total Data Based On\nAnalysis Result', NIGURI_H1_SOURCE_CHANNELS.map(() => value('', 8))));
+  rows.push(h1MetricRows('Analysis By', emptyByGroup));
+  rows.push(h1MetricRows('Total Data Based On\nAnalysis Result', sourceValues('totalDataAnalysisResult')));
   rows.push(h1MetricRows('Attention by SMS', attentionLabels, 3));
   rows.push(h1MetricRows('', attentionValues, 1, true));
-  rows.push(h1MetricRows('', unavailableByGroup, 1, true));
+  rows.push(h1MetricRows('', emptyByGroup, 1, true));
   rows.push(h1MetricRows('Workload from (M-1)', previousWorkloadCells));
   rows.push(h1MetricRows('total data that must be followed Up by Phone', sourceValues('totalDataFollowupPhone')));
   rows.push(h1MetricRows('Follow up by Call', contactStatusLabels, 4));
@@ -278,28 +247,20 @@ function buildH1Rows(data: H1ReportData, monthLabel: string): SpreadsheetCell[][
   rows.push(h1MetricRows('Total Customer Result\nFrom Direct Touch', customerResultLabels, 3));
   rows.push(h1MetricRows('', customerResultValues, 1, true));
   rows.push(h1MetricRows('', customerResultPercentages, 1, true));
-  rows.push(h1MetricRows('Total Unit Sold Result\nFrom Direct Touch', unitSoldLabels, 4));
-  rows.push(h1MetricRows('', unitSoldCounts, 1, true));
-  rows.push(h1MetricRows('', unitSoldPercentLabels, 1, true));
-  rows.push(h1MetricRows('', unitSoldPercentages, 1, true));
-  rows.push(h1MetricRows('Tracking Data pending', trackingPendingLabels, 2));
-  rows.push(h1MetricRows('', trackingPendingValues, 1, true));
   return paintRows(rows, (row, column) => {
     if ([0, 1].includes(row)) return '244061';
     const groupColumn = (column - 2) % 8;
-    if ([2, 3, 4, 6, 7, 9, 12, 15, 17, 19, 20, 22, 24, 26].includes(row) && column >= 2) return 'FFFF99';
+    if ([2, 3, 4, 6, 7, 9, 12, 15, 17, 19, 20].includes(row) && column >= 2) return 'FFFF99';
     if (row === 5 && column >= 2 && groupColumn >= 4) return 'D99594';
     if (row === 10 && column >= 2 && groupColumn >= 2) return 'D99594';
     if ([11, 12, 13].includes(row) && column >= 2 && groupColumn >= 2) return groupColumn >= 6 ? '244061' : 'C6D9F0';
     if ([8, 9].includes(row) && column >= 2) return 'D9EAD3';
-    if ([14, 25].includes(row) && column >= 2) {
+    if (row === 14 && column >= 2) {
       return groupColumn === 0 ? 'C6E0B4' : groupColumn === 2 ? 'D9EAF7' : groupColumn === 4 ? 'FFFF99' : 'D99594';
     }
     if (row === 18 && column >= 2) {
       return groupColumn === 0 ? 'FFFF99' : groupColumn === 2 ? '366092' : groupColumn === 4 ? '76923C' : 'D99594';
     }
-    if ([21, 22, 23, 24].includes(row) && column >= 2 && groupColumn >= 2) return '000000';
-    if ([25, 26].includes(row) && column >= 2 && groupColumn >= 6) return '000000';
     return undefined;
   });
 }

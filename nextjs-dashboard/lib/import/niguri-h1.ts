@@ -61,13 +61,19 @@ function getSourceChannel(value: unknown): NiguriH1SourceChannel | null {
   return NIGURI_H1_SOURCE_CHANNELS.find((channel) => channel.toLowerCase().replace(/\s+/g, ' ') === normalized) ?? null;
 }
 
-function getContactStatus(value: unknown): 'contacted' | 'unreachable' | 'rejected' | 'workload' | null {
+type ContactStatus = 'contacted' | 'unreachable' | 'rejected' | 'blank' | 'unknown';
+
+function getContactStatus(value: unknown): ContactStatus {
   const normalized = asText(value).toLowerCase().replace(/\s+/g, ' ');
-  if (!normalized || normalized === '(blanks)') return 'workload';
+  if (!normalized || normalized === '(blanks)') return 'blank';
   if (normalized === 'contacted') return 'contacted';
   if (normalized === 'unreachable') return 'unreachable';
   if (normalized === 'rejected') return 'rejected';
-  return null;
+  return 'unknown';
+}
+
+function normalizeValue(value: unknown): string {
+  return asText(value).toLowerCase().replace(/\s+/g, ' ');
 }
 
 export function aggregateNiguriProspectRows(
@@ -97,11 +103,14 @@ export function aggregateNiguriProspectRows(
     month: string;
     sourceCategory: NiguriH1SourceChannel;
     status: string;
-    contactStatus: 'contacted' | 'unreachable' | 'rejected' | 'workload';
+    prospectType: string;
+    contactStatus: ContactStatus;
   }>();
   let duplicateRows = 0;
   let invalidRows = 0;
   let ignoredChannelRows = 0;
+  // Contact Status values outside CONTACTED/UNREACHABLE/REJECTED/blank. The row
+  // still counts toward Total Data Source; it is only reported as a warning.
   let ignoredContactStatusRows = 0;
 
   for (const row of rows) {
@@ -112,10 +121,7 @@ export function aggregateNiguriProspectRows(
       continue;
     }
     const contactStatus = getContactStatus(column(row, 'contact_status'));
-    if (!contactStatus) {
-      ignoredContactStatusRows += 1;
-      continue;
-    }
+    if (contactStatus === 'unknown') ignoredContactStatusRows += 1;
 
     const guestbookId = asText(column(row, 'id_guestbook'));
     const leadId = asText(column(row, 'id_leads'));
@@ -135,6 +141,7 @@ export function aggregateNiguriProspectRows(
       month,
       sourceCategory,
       status: asText(column(row, 'status')),
+      prospectType: asText(column(row, 'tipe_prospek')),
       contactStatus,
     });
   }
@@ -160,25 +167,35 @@ export function aggregateNiguriProspectRows(
       totalNotDeal: 0,
       sourceRows: 0,
     };
-    const normalizedStatus = item.status.trim().toLowerCase();
-    const isDeal = normalizedStatus === 'deal spk indent' || normalizedStatus === 'deal spk non indent';
-    const isHotProspect = normalizedStatus.includes('hot prospect');
-    const isLowProspect = normalizedStatus.includes('low prospect');
-    const isNotDeal = normalizedStatus === 'no deal' || normalizedStatus === 'not deal';
+    const status = normalizeValue(item.status);
+    const prospectType = normalizeValue(item.prospectType);
+    const isContacted = item.contactStatus === 'contacted';
+    // Workload = rows whose Status is still "Need FU".
+    const isWorkload = status === 'need fu';
+    // Deal = "Deal SPK Indent" + "Deal SPK Non Indent" ("Deal (Draft SPK)" excluded).
+    const isDeal = status === 'deal spk indent' || status === 'deal spk non indent';
+    // Prospect (M) = Status "Overdue"; Not Prospect / Not Deal = Status "No Deal".
+    const isProspect = status === 'overdue';
+    const isNotDeal = status === 'no deal' || status === 'not deal';
+    // Hot/Low come from the Tipe Prospek column, CONTACTED rows only.
+    const isHotProspect = isContacted && prospectType === 'hot';
+    const isLowProspect = isContacted && prospectType === 'low';
     aggregate.totalDataSource += 1;
-    aggregate.totalDataAnalysisResult += Number(Boolean(item.status));
-    aggregate.totalDataFollowupPhone += Number(item.contactStatus !== 'workload');
-    aggregate.callContacted += Number(item.contactStatus === 'contacted');
+    // Total Data Based On Analysis Result mirrors Total Data Source.
+    aggregate.totalDataAnalysisResult += 1;
+    aggregate.callContacted += Number(isContacted);
     aggregate.callUnreachable += Number(item.contactStatus === 'unreachable');
     aggregate.callRejected += Number(item.contactStatus === 'rejected');
-    aggregate.callWorkload += Number(item.contactStatus === 'workload');
-    aggregate.totalProspect += 1;
+    aggregate.callWorkload += Number(isWorkload);
+    aggregate.totalProspect += Number(isProspect);
     aggregate.totalCustomerDeal += Number(isDeal);
     aggregate.totalUnitSold += Number(isDeal);
     aggregate.totalHotProspect += Number(isHotProspect);
     aggregate.totalLowProspect += Number(isLowProspect);
     aggregate.totalNotDeal += Number(isNotDeal);
     aggregate.sourceRows += 1;
+    // Total data that must be followed up by phone = Total Data Source - Workload.
+    aggregate.totalDataFollowupPhone = aggregate.totalDataSource - aggregate.callWorkload;
     aggregates.set(key, aggregate);
   }
 
