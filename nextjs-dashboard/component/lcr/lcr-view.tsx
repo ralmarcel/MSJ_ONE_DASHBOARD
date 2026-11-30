@@ -244,7 +244,7 @@ export function LcrView() {
         <div className="stats-grid">
           <LcrStatCard icon="fa-users" value={filtered.length} label="Semua FU Terfilter" tone="blue" />
           <LcrStatCard icon="fa-phone" value={filtered.filter((row) => row.contact === 'Terhubung').length} label="Terhubung" tone="green" />
-          <LcrStatCard icon="fa-calendar-check" value={filtered.filter((row) => row.status === 'Sudah Service').length} label="Sudah Service" tone="orange" />
+          <LcrStatCard icon="fa-calendar-check" value={filtered.filter((row) => row.status === 'Sudah Service' || row.status === 'Sudah LCR').length} label="Sudah LCR / Service" tone="orange" />
         </div>
 
         <div className="card">
@@ -281,7 +281,7 @@ export function LcrView() {
                     </td>
                   </tr>
                 ) : filtered.map((row) => (
-                  <tr key={`${row.phone}-${row.date}`}>
+                  <tr key={row.id}>
                     <td><strong>{row.name}</strong></td>
                     <td>{row.phone}</td>
                     <td>{row.nik}</td>

@@ -287,7 +287,8 @@ export async function POST(request: NextRequest) {
           if (!dealer) {
             dealer = await prisma.dealer.upsert({
               where: { code: dealerCode },
-              update: { name: item.kode_dealer || 'Dealer' },
+              // Keep the existing dealer name (e.g. "MITRA SEHATI JAYA" set by LCR).
+              update: {},
               create: { code: dealerCode, name: item.kode_dealer || 'Dealer' },
               select: { id: true },
             });

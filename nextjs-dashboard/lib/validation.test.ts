@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { validateEventPayload, validateLcrPayload, validatePasswordUpdatePayload, validateUserCreatePayload } from './validation.ts';
-import { spreadsheetTextFromRows } from './crm-data';
+import { spreadsheetTextFromRows } from './crm-data.ts';
 
 test('validateEventPayload rejects invalid phone and short engine numbers', () => {
   const invalid = validateEventPayload({

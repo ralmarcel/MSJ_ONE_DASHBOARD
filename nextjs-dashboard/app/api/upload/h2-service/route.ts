@@ -449,9 +449,13 @@ export async function POST(request: NextRequest) {
       }
 
       const warningCount = warningByRowNumber.size;
+      // Rows whose visit is already stored (re-upload of the same data) are skipped
+      // on purpose; they are not problems the user has to review.
+      const alreadyStoredRows = [...warningByRowNumber.values()].filter((warning) => warning === 'DUPLICATE_EXISTING_RECORD').length;
+      const reviewRows = warningCount - alreadyStoredRows;
       await prisma.importBatch.update({
         where: { id: batch.id },
-        data: { status: warningCount > 0 ? 'COMPLETED_WITH_WARNINGS' : 'COMPLETED' },
+        data: { status: reviewRows > 0 ? 'COMPLETED_WITH_WARNINGS' : 'COMPLETED' },
       });
 
       return NextResponse.json({
@@ -466,9 +470,12 @@ export async function POST(request: NextRequest) {
         updatedCustomers,
         importedVehicles,
         duplicateRows: duplicateCandidates.length,
-        warningRows: warningCount,
-        warnings: warningCount,
-        message: `Data kunjungan H2 berhasil diproses: ${importedVisits} kunjungan, ${warningCount} baris perlu ditinjau.`,
+        alreadyStoredRows,
+        warningRows: reviewRows,
+        warnings: reviewRows,
+        message: `Data kunjungan H2 berhasil diproses: ${importedVisits} kunjungan baru`
+          + (alreadyStoredRows > 0 ? `, ${alreadyStoredRows} sudah ada sebelumnya (dilewati)` : '')
+          + `, ${reviewRows} baris perlu ditinjau.`,
       });
     } catch (error) {
       console.error(`H2 service import batch ${batch.id} failed`, error);

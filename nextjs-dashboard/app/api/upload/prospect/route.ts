@@ -156,20 +156,22 @@ export async function POST(request: NextRequest) {
 
     const assignedDealer = item.assignedDealerCode ? await prisma.dealer.upsert({
       where: { code: normalizeDealerCode(item.assignedDealerCode) },
-      update: { name: item.assignedDealerCode },
+      update: {},
       create: { code: normalizeDealerCode(item.assignedDealerCode), name: item.assignedDealerCode },
     }) : null;
 
     let customer = null;
     if (item.phone) {
-      customer = await prisma.customer.findFirst({ where: { phone: item.phone } });
+      customer = await prisma.customer.findFirst({ where: { phone: item.phone }, orderBy: { createdAt: 'asc' } });
     }
 
-    if (!customer && item.customerName) {
+    // Only create a customer when there is a phone to match on later; without it
+    // every re-upload would create another duplicate customer.
+    if (!customer && item.customerName && item.phone) {
       customer = await prisma.customer.create({
         data: {
           name: item.customerName,
-          normalizedName: item.customerName.trim(),
+          normalizedName: item.customerName.trim().toLowerCase().replace(/\s+/g, ' '),
           phone: item.phone,
           contactIdentityStatus: 'UNVERIFIED',
         },
@@ -181,7 +183,8 @@ export async function POST(request: NextRequest) {
       update: {
         guestbookId: item.guestbookId || null,
         guestbookAt: item.guestbookAt || null,
-        customerId: customer?.id ?? null,
+        // undefined keeps the existing link when this row has no phone.
+        customerId: customer?.id ?? undefined,
         salesChannel: item.salesChannel || null,
         eventCode: item.eventCode || null,
         eventDescription: item.eventDescription || null,
@@ -192,7 +195,7 @@ export async function POST(request: NextRequest) {
         slaDeadline: item.slaDeadline || null,
         prospectType: item.prospectType || null,
         customerType: item.customerType || null,
-        assignedDealerId: assignedDealer?.id ?? null,
+        assignedDealerId: assignedDealer?.id ?? undefined,
         status: item.status || 'NEW',
       },
       create: {

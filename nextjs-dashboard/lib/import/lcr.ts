@@ -85,9 +85,11 @@ export function normalizeLcrInvoiceDate(value: string | number | null | undefine
     return new Date(Date.UTC(Number(year), Number(month) - 1, Number(day)));
   }
 
-  const parsed = new Date(text);
+  // Text such as "Monday. December 13. 2021" is parsed as local midnight, so read
+  // the LOCAL date parts; UTC parts would shift it a day back in WITA (UTC+8).
+  const parsed = new Date(text.replace(/\./g, ','));
   if (Number.isNaN(parsed.getTime())) return null;
-  return new Date(Date.UTC(parsed.getUTCFullYear(), parsed.getUTCMonth(), parsed.getUTCDate()));
+  return new Date(Date.UTC(parsed.getFullYear(), parsed.getMonth(), parsed.getDate()));
 }
 
 export function buildLcrHeaderMap(headers: Array<string | null | undefined>): Record<string, string> {
@@ -104,13 +106,29 @@ export function buildLcrHeaderMap(headers: Array<string | null | undefined>): Re
   return map;
 }
 
+// Claim statuses in the "Sudah dilakukan Pengerjaan" column that mean the work
+// is still in process, so the vehicle is not treated yet.
+const IN_PROCESS_STATUSES = new Set(['created', 'approved by ahm']);
+
+export function isLcrTreatmentDone(value: string | null): boolean {
+  if (!value) return false;
+  const normalized = value.trim().toLowerCase().replace(/\s+/g, ' ');
+  if (!normalized || IN_PROCESS_STATUSES.has(normalized)) return false;
+  if (/^(belum|tidak|no|-)\b/.test(normalized)) return false;
+  // Any other filled value ("SUDAH", "Sudah LCR", "LCR PENGECEKAN & TREATMENT - BEAT", ...) means done.
+  return true;
+}
+
 export function normalizeLcrRow(row: LcrSourceRow): NormalizedLcrRow {
-  const treatmentStatus = normalizeText(
+  const workStatus = normalizeText(
     row.sudah_dilakukan_pengerjaan
       ?? row['Sudah dilakukan Pengerjaan']
       ?? row['Sudah dilakukan Pengerjaan (Treatment/penggantian)'],
   );
-  const isTreated = treatmentStatus ? /sudah\s+lcr|treated|done|selesai/i.test(treatmentStatus) : false;
+  const checkResult = normalizeText(row.hasil_pengecekan ?? row['Hasil Pengecekan']);
+  const isTreated = isLcrTreatmentDone(workStatus);
+  // Prefer the detailed check result (e.g. "LCR TREATMENT SAJA - BEAT") over a bare "SUDAH".
+  const treatmentStatus = checkResult ?? workStatus;
 
   const normalized: NormalizedLcrRow = {
     engineNumber: normalizeIdentifier(row.nomor_mesin ?? row['Nomor Mesin']),

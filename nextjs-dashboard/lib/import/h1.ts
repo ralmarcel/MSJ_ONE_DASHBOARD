@@ -101,7 +101,8 @@ function normalizePhone(value: string | number | Date | null | undefined): strin
 function normalizeMachineId(value: string | number | Date | null | undefined): string | null {
   const text = normalizeText(value);
   if (!text) return null;
-  return text.replace(/\s+/g, '').replace(/[^A-Za-z0-9]/g, '');
+  // Uppercase like LCR/H23/H2 so the same engine/frame number matches across uploads.
+  return text.replace(/\s+/g, '').replace(/[^A-Za-z0-9]/g, '').toUpperCase();
 }
 
 function normalizeNik(value: string | number | Date | null | undefined): string | null {

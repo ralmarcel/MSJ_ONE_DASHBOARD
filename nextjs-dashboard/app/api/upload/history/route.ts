@@ -44,24 +44,27 @@ export async function GET() {
     const batches = await prisma.importBatch.findMany({
       orderBy: { uploadedAt: 'desc' },
       take: 50,
-      include: {
-        _count: { select: { rows: true } },
-        rows: {
-          take: 1,
-          orderBy: { rowNumber: 'asc' },
-          select: { importedEntity: true, rawData: true },
-        },
-      },
+      include: { _count: { select: { rows: true } } },
     });
+    // One sample row per batch is enough to know its type/month. Fetching it per
+    // batch uses the batch_id index; a nested `rows: { take: 1, orderBy }` made
+    // Postgres sort every import row (and its JSON) of all batches.
+    const samples = await Promise.all(batches.map((batch) => prisma.importRow.findFirst({
+      where: { batchId: batch.id },
+      select: { importedEntity: true, rawData: true },
+    })));
 
     return NextResponse.json({
-      rows: batches.map((batch) => ({
-        date: formatDateOnly(batch.uploadedAt),
-        type: getUploadType(batch.rows.map((row) => row.importedEntity ?? '')),
-        month: batch.rows.map((row) => getSourceMonth(row.rawData)).find(Boolean) ?? 'Tidak tercatat',
-        count: batch._count.rows,
-        status: getStatus(batch.status),
-      })),
+      rows: batches.map((batch, index) => {
+        const sample = samples[index];
+        return {
+          date: formatDateOnly(batch.uploadedAt),
+          type: getUploadType(sample ? [sample.importedEntity ?? ''] : []),
+          month: (sample && getSourceMonth(sample.rawData)) ?? 'Tidak tercatat',
+          count: batch._count.rows,
+          status: getStatus(batch.status),
+        };
+      }),
     });
   } catch (error) {
     console.error('Failed to load upload history', error);

@@ -22,6 +22,9 @@ export async function POST(request: Request) {
       return NextResponse.json({ ok: false, message: `Ketik "${CONFIRMATION}" untuk mengonfirmasi.` }, { status: 400 });
     }
 
+    // The LCR campaign data is final master data and must survive a reset:
+    // lcr_campaign_records, the vehicles/customers they point to, and dealers are kept.
+    // Do not use TRUNCATE ... CASCADE on vehicles/customers/dealers here, it would wipe LCR.
     const deleted = await prisma.$transaction(async (transaction) => {
       await transaction.$executeRawUnsafe(`
         TRUNCATE TABLE
@@ -34,28 +37,33 @@ export async function POST(request: Request) {
           "repair_orders",
           "h3_activation_leads",
           "prospect_leads",
-          "lcr_campaign_records",
           "niguri_h1_snapshots",
           "niguri_h3_snapshots",
           "h2_service_items",
+          "h2_service_visits",
           "h3_part_items",
           "h1_sales",
           "h23_invoices",
           "import_batches",
-          "vehicles",
-          "customers",
-          "lov_values",
-          "dealers"
-        RESTART IDENTITY CASCADE
+          "lov_values"
+        RESTART IDENTITY
+      `);
+      const vehicles = await transaction.$executeRawUnsafe(`
+        DELETE FROM "vehicles" v
+        WHERE NOT EXISTS (SELECT 1 FROM "lcr_campaign_records" r WHERE r.vehicle_id = v.id)
+      `);
+      const customers = await transaction.$executeRawUnsafe(`
+        DELETE FROM "customers" c
+        WHERE NOT EXISTS (SELECT 1 FROM "vehicles" v WHERE v.customer_id = c.id)
       `);
 
-      return { reset: true };
-    }, { maxWait: 10000, timeout: 120000 });
+      return { reset: true, vehicles, customers, lcrKept: await transaction.lcrCampaignRecord.count() };
+    }, { maxWait: 10000, timeout: 300000 });
 
     return NextResponse.json({
       ok: true,
       deleted,
-      message: 'Seluruh data bisnis berhasil dihapus. Akun user tetap dipertahankan.',
+      message: `Data bisnis berhasil dihapus. Data LCR (${deleted.lcrKept} record), dealer, dan akun user tetap dipertahankan.`,
     });
   } catch (error) {
     console.error('Failed to reset local business data:', error);

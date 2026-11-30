@@ -45,11 +45,13 @@ async function readSheetRows(file: File) {
   }
 
   const buffer = await file.arrayBuffer();
-  const workbook = XLSX.read(buffer, { type: 'array' });
+  // cellDates + dateNF: real Excel date cells come out as "yyyy-mm-dd" instead of
+  // the ambiguous month-first "3/15/24" default.
+  const workbook = XLSX.read(buffer, { type: 'array', cellDates: true, dateNF: 'yyyy-mm-dd' });
 
   return workbook.SheetNames.map((sheetName) => ({
     sheetName,
-    rows: XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], { header: 1, raw: false }) as unknown[][],
+    rows: XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], { header: 1, raw: false, dateNF: 'yyyy-mm-dd' }) as unknown[][],
   }));
 }
 
@@ -139,7 +141,24 @@ export async function POST(request: NextRequest) {
 
   const invoiceSummary: Array<{ invoiceId: string; itemType: 'SERVICE' | 'PART' | 'PARTSERVICE' }> = [];
   let warningCount = 0;
+  const dealerCache = new Map<string, { id: string }>();
+  // Resolve the dealer by existing name or code first so "MITRA SEHATI JAYA" in an
+  // H23 file reuses the dealer created by H1/LCR (code SLUOAN) instead of a duplicate.
+  const resolveDealer = async (dealerName: string | null) => {
+    const name = (dealerName || 'Dealer').trim();
+    const code = normalizeDealerCode(name);
+    const cached = dealerCache.get(code);
+    if (cached) return cached;
+    const existing = await prisma.dealer.findFirst({
+      where: { OR: [{ code }, { name: { equals: name, mode: 'insensitive' } }] },
+      select: { id: true },
+    });
+    const dealer = existing ?? await prisma.dealer.create({ data: { code, name }, select: { id: true } });
+    dealerCache.set(code, dealer);
+    return dealer;
+  };
 
+  try {
   for (let index = 0; index < parsedRows.length; index += 1) {
     const item = parsedRows[index];
     const rowNumber = index + 2;
@@ -176,14 +195,24 @@ export async function POST(request: NextRequest) {
       continue;
     }
 
-    const dealer = await prisma.dealer.upsert({
-      where: { code: normalizeDealerCode(item.dealerName) },
-      update: { name: item.dealerName || 'Dealer' },
-      create: {
-        code: normalizeDealerCode(item.dealerName),
-        name: item.dealerName || 'Dealer',
-      },
-    });
+    if (!item.invoiceDate) {
+      // Never substitute today's date: it would put the invoice in the wrong month.
+      warningCount += 1;
+      await prisma.auditLog.create({
+        data: {
+          batchId: batch.id,
+          rowNumber,
+          fieldName: 'tgl_invoice',
+          errorCode: 'INVALID_INVOICE_DATE',
+          rawValue: JSON.stringify(item.raw),
+          severity: 'WARNING',
+          action: 'SKIP_ROW',
+        },
+      });
+      continue;
+    }
+
+    const dealer = await resolveDealer(item.dealerName);
 
     const invoice = await prisma.h23Invoice.upsert({
       where: {
@@ -194,26 +223,26 @@ export async function POST(request: NextRequest) {
       },
       update: {
         workOrderNumber: item.workOrderNumber || undefined,
-        invoiceDate: item.invoiceDate || new Date(),
+        invoiceDate: item.invoiceDate,
       },
       create: {
         invoiceNumber: item.invoiceNumber,
         workOrderNumber: item.workOrderNumber || item.invoiceNumber,
-        invoiceDate: item.invoiceDate || new Date(),
+        invoiceDate: item.invoiceDate,
         dealerId: dealer.id,
       },
     });
 
-    let customer = item.noHp
-      ? await prisma.customer.findFirst({ where: { phone: item.noHp } })
+    // The engine number is the strongest identity: when the vehicle is known, its
+    // owner is the customer, so the invoice never links customer A to vehicle B.
+    const vehicleByEngine = item.engineNumber
+      ? await prisma.vehicle.findUnique({ where: { engineNumber: item.engineNumber }, select: { customer: true } })
       : null;
-    if (!customer && item.engineNumber) {
-      const vehicleByEngine = await prisma.vehicle.findUnique({ where: { engineNumber: item.engineNumber }, select: { customer: true } });
-      customer = vehicleByEngine?.customer ?? null;
+    let customer = vehicleByEngine?.customer ?? null;
+    if (!customer && item.noHp) {
+      customer = await prisma.customer.findFirst({ where: { phone: item.noHp }, orderBy: { createdAt: 'asc' } });
     }
-    if (!customer && item.customerName) {
-      customer = await prisma.customer.findFirst({ where: { normalizedName: normalizeCustomerName(item.customerName) } });
-    }
+    // No name-only matching: two different people can share a name.
     if (!customer && (item.customerName || item.noHp)) {
       customer = await prisma.customer.create({
         data: {
@@ -330,6 +359,15 @@ export async function POST(request: NextRequest) {
         action: 'IMPORT_ROW',
       },
     });
+  }
+  } catch (error) {
+    console.error('H23 import failed', error);
+    await prisma.importBatch.update({ where: { id: batch.id }, data: { status: 'FAILED' } }).catch(() => undefined);
+    return NextResponse.json({
+      ok: false,
+      batchId: batch.id,
+      message: 'Import H2/H3 gagal di tengah proses. Baris sebelumnya sudah tersimpan; perbaiki file lalu upload ulang (upload ulang aman, data di-upsert).',
+    }, { status: 500 });
   }
 
   await prisma.importBatch.update({

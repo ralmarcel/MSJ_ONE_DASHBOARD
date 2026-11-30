@@ -48,6 +48,30 @@ test('normalizeLcrRow reads the treatment status from the workbook header', () =
   assert.equal(row.treatmentStatus, 'Sudah LCR');
 });
 
+test('normalizeLcrRow treats filled work values as done except in-process claim statuses', () => {
+  const done = normalizeLcrRow({
+    'Sudah dilakukan Pengerjaan (Treatment/penggantian)': 'SUDAH',
+    'Hasil Pengecekan': 'LCR TREATMENT SAJA - BEAT',
+  });
+  assert.equal(done.isTreated, true);
+  assert.equal(done.treatmentStatus, 'LCR TREATMENT SAJA - BEAT');
+
+  const typeOnly = normalizeLcrRow({ 'Sudah dilakukan Pengerjaan (Treatment/penggantian)': 'LCR PENGECEKAN & TREATMENT - BEAT' });
+  assert.equal(typeOnly.isTreated, true);
+  assert.equal(typeOnly.treatmentStatus, 'LCR PENGECEKAN & TREATMENT - BEAT');
+
+  for (const status of ['CREATED', 'APPROVED BY AHM', '']) {
+    const pending = normalizeLcrRow({ 'Sudah dilakukan Pengerjaan (Treatment/penggantian)': status });
+    assert.equal(pending.isTreated, false, status);
+  }
+});
+
+test('normalizeLcrInvoiceDate keeps the calendar day of long-form text dates', () => {
+  assert.equal(normalizeLcrInvoiceDate('Monday. December 13. 2021')?.toISOString().slice(0, 10), '2021-12-13');
+  assert.equal(normalizeLcrInvoiceDate('Wednesday, December 1, 2021')?.toISOString().slice(0, 10), '2021-12-01');
+  assert.equal(normalizeLcrInvoiceDate('13/12/2021')?.toISOString().slice(0, 10), '2021-12-13');
+});
+
 test('normalizeLcrRow parses the LCR invoice date from Excel values', () => {
   const date = normalizeLcrInvoiceDate('44543');
 

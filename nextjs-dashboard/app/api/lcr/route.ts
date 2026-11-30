@@ -38,7 +38,8 @@ export async function GET() {
       phone: customer.phone ?? '',
       nik: customer.nik ?? '',
       motor: item.vehicle.model ?? 'Belum ada',
-      district: item.dealer.name,
+      // Kecamatan from the LCR workbook; fall back to the dealer for old records.
+      district: item.district ?? item.dealer.name,
       status: item.isTreated ? 'Sudah LCR' : followUp?.status ?? 'Belum di-FU',
       contact: followUp?.contactStatus ?? 'Belum di-FU',
       result: followUp?.result ?? item.treatmentStatus ?? 'Belum ada hasil',

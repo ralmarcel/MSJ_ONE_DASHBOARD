@@ -243,7 +243,7 @@ export function AdminView() {
             <div className="modal-box">
               <h2 id="reset-data-title">Konfirmasi Reset Data</h2>
               <p style={{ marginBottom: '16px', lineHeight: 1.5 }}>
-                Semua data bisnis hasil upload akan dihapus permanen. Akun user dan admin tetap dipertahankan.
+                Semua data bisnis hasil upload (H1, H2, H3, prospek, Niguri) akan dihapus permanen. Data LCR, dealer, serta akun user dan admin tetap dipertahankan.
               </p>
               <div className="form-group">
                 <label htmlFor="reset-confirmation">Ketik HAPUS DATA LOCAL</label>

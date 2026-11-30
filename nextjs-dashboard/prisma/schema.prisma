@@ -388,6 +388,7 @@ model LcrCampaignRecord {
   isTreated       Boolean   @default(false) @map("is_treated")
   treatmentStatus String?   @map("treatment_status")
   invoiceDate     DateTime? @map("invoice_date") @db.Date
+  district        String?
   vehicle         Vehicle   @relation(fields: [vehicleId], references: [id])
   dealer          Dealer    @relation(fields: [dealerId], references: [id])
 

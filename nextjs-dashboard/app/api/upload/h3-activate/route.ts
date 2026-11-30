@@ -146,20 +146,22 @@ export async function POST(request: NextRequest) {
 
     const assignedDealer = item.assignedDealerCode ? await prisma.dealer.upsert({
       where: { code: normalizeDealerCode(item.assignedDealerCode) },
-      update: { name: item.assignedDealerCode },
+      update: {},
       create: { code: normalizeDealerCode(item.assignedDealerCode), name: item.assignedDealerCode },
     }) : null;
 
     let customer = null;
     if (item.noHp) {
-      customer = await prisma.customer.findFirst({ where: { phone: item.noHp } });
+      customer = await prisma.customer.findFirst({ where: { phone: item.noHp }, orderBy: { createdAt: 'asc' } });
     }
 
-    if (!customer && item.customerName) {
+    // Only create a customer when there is a phone to match on later; without it
+    // every re-upload would create another duplicate customer.
+    if (!customer && item.customerName && item.noHp) {
       customer = await prisma.customer.create({
         data: {
           name: item.customerName,
-          normalizedName: item.customerName.trim(),
+          normalizedName: item.customerName.trim().toLowerCase().replace(/\s+/g, ' '),
           phone: item.noHp,
           contactIdentityStatus: 'UNVERIFIED',
         },
@@ -180,10 +182,11 @@ export async function POST(request: NextRequest) {
       update: {
         uploadedAt: item.uploadedAt || new Date(),
         assignedAt: item.assignedAt || null,
-        customerId: customer?.id ?? null,
+        // undefined keeps the existing link when this row has no phone/dealer.
+        customerId: customer?.id ?? undefined,
         sourceData: item.sourceData || 'UNKNOWN',
         mdCode: item.mdCode || 'UNKNOWN',
-        assignedDealerId: assignedDealer?.id ?? null,
+        assignedDealerId: assignedDealer?.id ?? undefined,
         followedUpAt: item.followedUpAt || undefined,
         contactStatusLovId: contactStatusLov?.id ?? undefined,
         notDealReasonLovId: notDealReasonLov?.id ?? undefined,

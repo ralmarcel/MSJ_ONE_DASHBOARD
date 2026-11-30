@@ -113,29 +113,33 @@ function parseDateValue(value: string | number | null | undefined): Date | null 
     jul: 6, aug: 7, sep: 8, sept: 8, oct: 9, nov: 10, dec: 11,
   };
 
-  if (/^\d{1,2}[/-]\d{1,2}[/-]\d{2,4}$/.test(cleaned)) {
-    const [dayPart, monthPart, yearPart] = cleaned.split(/[/-]/);
-    const day = Number(dayPart);
-    const month = Number(monthPart) - 1;
-    const year = Number(yearPart);
-    const date = new Date(year, month, day);
-    return Number.isNaN(date.getTime()) ? null : date;
-  }
+  // All dates are built in UTC so a @db.Date column keeps the same calendar day
+  // regardless of the server timezone (WITA is UTC+8).
+  const makeDate = (yearValue: string, month: number, day: number): Date | null => {
+    let year = Number(yearValue);
+    if (yearValue.length === 2) year += year < 50 ? 2000 : 1900;
+    if (!Number.isInteger(year) || year < 1990 || month < 0 || month > 11 || day < 1 || day > 31) return null;
+    const date = new Date(Date.UTC(year, month, day));
+    return date.getUTCMonth() === month && date.getUTCDate() === day ? date : null;
+  };
 
-  if (/^\d{1,2}\s+[A-Za-z]{3,9}\s+\d{2,4}$/.test(cleaned)) {
-    const [dayPart, monthText, yearPart] = cleaned.split(/\s+/);
-    const day = Number(dayPart);
-    const month = monthMap[monthText.slice(0, 3).toLowerCase()];
-    const year = Number(yearPart);
+  const iso = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(cleaned);
+  if (iso) return makeDate(iso[1], Number(iso[2]) - 1, Number(iso[3]));
 
-    if (Number.isInteger(month) && Number.isFinite(day) && Number.isFinite(year)) {
-      const date = new Date(year, month, day);
-      return Number.isNaN(date.getTime()) ? null : date;
-    }
+  // Typed text dates are day-first (15/03/2024). Excel date cells are read as ISO
+  // by the upload route (cellDates + dateNF), so they never reach this branch.
+  const dayFirst = /^(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})$/.exec(cleaned);
+  if (dayFirst) return makeDate(dayFirst[3], Number(dayFirst[2]) - 1, Number(dayFirst[1]));
+
+  const named = /^(\d{1,2})[\s-]([A-Za-z]{3,9})[\s-](\d{2,4})$/.exec(cleaned);
+  if (named) {
+    const month = monthMap[named[2].slice(0, 3).toLowerCase()];
+    return month === undefined ? null : makeDate(named[3], month, Number(named[1]));
   }
 
   const date = new Date(cleaned);
-  return Number.isNaN(date.getTime()) ? null : date;
+  if (Number.isNaN(date.getTime())) return null;
+  return makeDate(String(date.getFullYear()), date.getMonth(), date.getDate());
 }
 
 function parseNumber(value: string | number | null | undefined): number | null {

@@ -88,7 +88,13 @@ export async function POST(request: NextRequest) {
 
   const parsedRows = dataRows
     .map((row) => {
-      const normalized = Object.fromEntries((headerRow || []).map((header, index) => [header, row[index] ?? '']));
+      // Keep the FIRST occurrence of a repeated header: the first Nomor Mesin /
+      // Nomor Rangka pair is the identifier, the second pair is only a reference.
+      const normalized: Record<string, string> = {};
+      (headerRow || []).forEach((header, index) => {
+        const key = String(header ?? '').trim();
+        if (key && !(key in normalized)) normalized[key] = row[index] ?? '';
+      });
       return normalizeLcrRow(normalized);
     })
     .filter((row) => row.engineNumber || row.frameNumber);
@@ -114,6 +120,7 @@ export async function POST(request: NextRequest) {
 
   let warningCount = 0;
 
+  try {
   for (let index = 0; index < parsedRows.length; index += 1) {
     const item = parsedRows[index];
     const rowNumber = index + 2;
@@ -137,7 +144,8 @@ export async function POST(request: NextRequest) {
     const dealerCode = normalizeDealerCode(item.dealerCode || item.operatingDealer || 'dealer');
     const dealer = await prisma.dealer.upsert({
       where: { code: dealerCode },
-      update: { name: item.operatingDealer || item.dealerCode || 'Dealer LCR' },
+      // Do not rename an existing dealer; other uploads share this row.
+      update: {},
       create: {
         code: dealerCode,
         name: item.operatingDealer || item.dealerCode || 'Dealer LCR',
@@ -160,14 +168,14 @@ export async function POST(request: NextRequest) {
           contactIdentityStatus: 'UNVERIFIED',
         },
       });
-    } else if (item.customerName || item.phone || item.nik) {
+    } else if ((!customer.phone && item.phone) || (!customer.nik && item.nik)) {
+      // The vehicle already belongs to an H1/H2 customer: only fill blank fields,
+      // never overwrite master data from another source.
       customer = await prisma.customer.update({
         where: { id: customer.id },
         data: {
-          name: item.customerName || customer.name,
-          normalizedName: (item.customerName || customer.name).toLowerCase().replace(/\s+/g, ' ').slice(0, 120),
-          phone: item.phone || customer.phone,
-          nik: item.nik || customer.nik,
+          phone: customer.phone || item.phone,
+          nik: customer.nik || item.nik,
         },
       });
     }
@@ -177,13 +185,13 @@ export async function POST(request: NextRequest) {
       update: {
         frameNumber: item.frameNumber || existingVehicle?.frameNumber || 'UNKNOWN',
         customerId: customer.id,
-        model: item.motor || item.ring || existingVehicle?.model || null,
+        model: item.motor || existingVehicle?.model || null,
       },
       create: {
         engineNumber: item.engineNumber,
         frameNumber: item.frameNumber || 'UNKNOWN',
         customerId: customer.id,
-        model: item.ring || null,
+        model: item.motor || null,
       },
     });
 
@@ -199,9 +207,11 @@ export async function POST(request: NextRequest) {
       update: {
         dealerId: dealer.id,
         referenceFrame: item.frameNumber || null,
-        isTreated: item.isTreated,
+        // A treated vehicle ("Sudah LCR") is never turned back to pending.
+        ...(item.isTreated ? { isTreated: true } : {}),
         treatmentStatus: item.treatmentStatus || null,
         ...(item.invoiceDate ? { invoiceDate: item.invoiceDate } : {}),
+        ...(item.district ? { district: item.district } : {}),
       },
       create: {
         vehicleId: vehicle.id,
@@ -211,6 +221,7 @@ export async function POST(request: NextRequest) {
         isTreated: item.isTreated,
         treatmentStatus: item.treatmentStatus || null,
         invoiceDate: item.invoiceDate,
+        district: item.district,
       },
     });
 
@@ -225,6 +236,15 @@ export async function POST(request: NextRequest) {
         action: 'IMPORT_ROW',
       },
     });
+  }
+  } catch (error) {
+    console.error('LCR import failed', error);
+    await prisma.importBatch.update({ where: { id: batch.id }, data: { status: 'FAILED' } }).catch(() => undefined);
+    return NextResponse.json({
+      ok: false,
+      batchId: batch.id,
+      message: 'Import LCR gagal di tengah proses. Baris sebelumnya sudah tersimpan; perbaiki file lalu upload ulang (upload ulang aman, data di-upsert).',
+    }, { status: 500 });
   }
 
   await prisma.importBatch.update({
